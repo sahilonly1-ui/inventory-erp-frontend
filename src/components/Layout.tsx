@@ -25,6 +25,7 @@ const NAV: NavItem[] = [
   { group: 'Inventory', to: '/specs', label: 'Specifications', short: 'Specs', svg: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/><line x1="8" y1="9" x2="10" y2="9"/>' },
   // perm '*' → only the admin role sees it; the page and API check again.
   { group: 'Analytics', to: '/market-prices', label: 'Market Prices', short: 'Prices', perm: '*', svg: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>' },
+  { group: 'Analytics', to: '/shopify-sync', label: 'Shopify Sync', short: 'Shopify', perm: '*', svg: '<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>' },
   { group: 'Analytics', to: '/reports',   label: 'Reports',          svg: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>' },
   { group: 'System', to: '/versions',  label: 'Version History', short: 'History', svg: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>' },
   { group: 'System', to: '/users',     label: 'Users & Access',   svg: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11l-3 3-1.5-1.5"/>', perm: 'users.read' },
@@ -33,7 +34,7 @@ const NAV: NavItem[] = [
 
 const GROUPS: Group[] = ['Operations', 'Inventory', 'Masters', 'Analytics', 'System'];
 // Order within a group follows the working day: dashboard, receive, dispatch.
-const ORDER = ['/', '/stock-in', '/stock-out', '/opening-stock', '/products', '/imei', '/stock-report', '/specs', '/product-history', '/suppliers', '/reports', '/market-prices', '/versions', '/users'];
+const ORDER = ['/', '/stock-in', '/stock-out', '/opening-stock', '/products', '/imei', '/stock-report', '/specs', '/product-history', '/suppliers', '/reports', '/market-prices', '/shopify-sync', '/versions', '/users'];
 
 function NavIcon({ svg, size = 16 }: { svg: string; size?: number }) {
   return (

@@ -1,0 +1,390 @@
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
+
+// ERP → Shopify sync (admin only). Nothing reaches the website until:
+//   1. the store is chosen and its location set,
+//   2. products are linked one by one (or exact matches confirmed),
+//   3. a dry run has been checked, and
+//   4. the switch is set to Live.
+
+type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds';
+const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
+
+interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number }
+interface RunSummary { runId: string; dry: boolean; trigger: string; at: string; linked: number; stockChanges: number; priceChanges: number; held: number; failed: number; skipped: number; ms: number }
+interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; linked: number; pendingHolds: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
+interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
+interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[] }
+interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
+interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string }
+
+const rs = (n: number | null | undefined) => (n === null || n === undefined || n === ('' as any) ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
+const when = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+const btn = (primary = false, danger = false): React.CSSProperties => ({
+  padding: '8px 14px', borderRadius: 9, fontSize: 13, fontWeight: 700, cursor: 'pointer',
+  border: `1px solid ${danger ? '#fca5a5' : primary ? M.color.brand : M.color.line}`,
+  background: danger ? '#fef2f2' : primary ? M.color.brand : '#fff', color: danger ? M.color.bad : primary ? '#fff' : M.color.ink,
+});
+const card: React.CSSProperties = { background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 12, padding: 16, marginBottom: 14 };
+const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 12, color: M.color.muted, borderBottom: `1px solid ${M.color.line}`, position: 'sticky', top: 0, background: '#f8fafc', zIndex: 1 };
+const td: React.CSSProperties = { padding: '8px 10px', fontSize: 13, borderBottom: `1px solid ${M.color.line}`, verticalAlign: 'top' };
+
+export default function ShopifySync() {
+  const { user } = useAuth();
+  const isAdmin = (user?.permissions ?? []).includes('*');
+  const isPhone = useIsPhone();
+  const [tab, setTab] = useState<Tab>('setup');
+  const [st, setSt] = useState<Status | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const load = () => api<Status>('/shopify/status').then(s => { setSt(s); setErr(''); }).catch(e => setErr(e?.message || 'Could not load'));
+  useEffect(() => { if (isAdmin) load(); }, [isAdmin]);
+
+  const act = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try { await fn(); await load(); }
+    catch (e: any) { alert(e?.message || 'Failed'); }
+    finally { setBusy(''); }
+  };
+  const saveSettings = (patch: Partial<Settings>) => act('settings', () => api('/shopify/settings', { method: 'PUT', body: JSON.stringify(patch) }));
+
+  if (!isAdmin) return <MEmpty icon="🔒" title="Admins only" hint="The Shopify sync is visible to administrators only." />;
+
+  const s = st?.settings;
+  const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
+  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`]];
+
+  return (
+    <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, margin: '0 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={{ flex: '1 1 260px' }}>
+          <div style={{ fontSize: 22, fontWeight: 800, color: M.color.ink }}>Shopify Sync</div>
+          <div style={{ fontSize: 13, color: M.color.muted, marginTop: 2 }}>ERP stock and market prices → itecharena.com. Only linked products are ever changed.</div>
+        </div>
+        {s && (s.mode === 'live'
+          ? <MPill tone="good">● LIVE — syncing automatically</MPill>
+          : <MPill tone="muted">○ OFF — nothing changes on the website</MPill>)}
+      </div>
+      {err && <div style={{ ...card, background: M.color.badBg, color: M.color.bad }}>{err}</div>}
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+        {tabs.map(([k, l]) => <button key={k} style={{ ...btn(tab === k), padding: '7px 12px' }} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
+
+      {st && tab === 'setup' && <Setup st={st} busy={busy} saveSettings={saveSettings} ready={ready} />}
+      {st && tab === 'link' && <LinkTab enabled={!!s?.shop} onChange={load} />}
+      {st && tab === 'rules' && <RulesTab />}
+      {st && tab === 'run' && <RunTab st={st} ready={ready} reload={load} />}
+      {st && tab === 'holds' && <HoldsTab reload={load} />}
+    </div>
+  );
+}
+
+// ── Setup ─────────────────────────────────────────────────────────────────
+function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; saveSettings: (p: Partial<Settings>) => void; ready: boolean }) {
+  const s = st.settings;
+  const [shopInput, setShopInput] = useState('itecharena-com.myshopify.com');
+  const [locs, setLocs] = useState<{ id: string; name: string; isActive: boolean }[] | null>(null);
+  const [pct, setPct] = useState(String(s.maxChangePct));
+  const [age, setAge] = useState(String(s.maxAgeHours));
+  useEffect(() => { if (s.shop) api<any[]>('/shopify/locations').then(setLocs).catch(() => setLocs(null)); }, [s.shop]);
+  const backend = 'https://inventory-erp-backend-iplr.onrender.com';
+  const dryDone = !!st.lastRun?.dry;
+
+  return (
+    <>
+      <div style={card}>
+        <div style={{ fontWeight: 800, marginBottom: 8 }}>Connect the store</div>
+        {st.shops.length === 0
+          ? <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>The app is not installed on any store yet.</div>
+          : <div style={{ fontSize: 13, marginBottom: 10 }}>Installed on: {st.shops.map(x => <b key={x.shop} style={{ marginRight: 10 }}>{x.shop}</b>)}</div>}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input value={shopInput} onChange={e => setShopInput(e.target.value.trim())} style={{ padding: '8px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 280 }} />
+          <a href={`${backend}/auth?shop=${encodeURIComponent(shopInput)}`} target="_blank" rel="noreferrer" style={{ ...btn(true), textDecoration: 'none' }}>
+            {st.shops.some(x => x.shop === shopInput) ? 'Re-install / update permissions' : 'Install app on this store'}
+          </a>
+        </div>
+        {st.shops.length > 0 && (
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13 }}>Sync writes to:</span>
+            <select value={s.shop ?? ''} onChange={e => saveSettings({ shop: e.target.value || null })} disabled={busy === 'settings'} style={{ padding: 8, borderRadius: 8 }}>
+              <option value="">— choose —</option>
+              {st.shops.map(x => <option key={x.shop} value={x.shop}>{x.shop}</option>)}
+            </select>
+          </div>
+        )}
+        {s.shop && st.missingScopes.length > 0 && (
+          <div style={{ marginTop: 10, fontSize: 13, color: M.color.bad }}>
+            Missing permissions: <b>{st.missingScopes.join(', ')}</b> — add them to the app in the Shopify Dev Dashboard, release a new version, then press “Re-install”.
+          </div>
+        )}
+      </div>
+
+      {s.shop && (
+        <div style={card}>
+          <div style={{ fontWeight: 800, marginBottom: 8 }}>Stock location on Shopify</div>
+          {locs === null ? <span style={{ fontSize: 13, color: M.color.muted }}>Loading locations…</span> : (
+            <select value={s.locationId ?? ''} onChange={e => saveSettings({ locationId: e.target.value || null })} style={{ padding: 8, borderRadius: 8 }}>
+              <option value="">— choose —</option>
+              {locs.filter(l => l.isActive).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          )}
+        </div>
+      )}
+
+      <div style={card}>
+        <div style={{ fontWeight: 800, marginBottom: 8 }}>Safety limits</div>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
+          <label>Hold a price change bigger than <input value={pct} onChange={e => setPct(e.target.value)} style={{ width: 50, padding: 5 }} /> %</label>
+          <label>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 50, padding: 5 }} /> hours</label>
+          <button style={btn()} onClick={() => saveSettings({ maxChangePct: Number(pct), maxAgeHours: Number(age) })}>Save limits</button>
+        </div>
+        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Always held for approval: above MRP, below cost price, website has no price yet. A missing, unclear or old store price never changes the website.</div>
+        <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
+          <label><input type="checkbox" checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
+          <label><input type="checkbox" checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
+        </div>
+      </div>
+
+      <div style={{ ...card, borderColor: s.mode === 'live' ? '#86efac' : M.color.line }}>
+        <div style={{ fontWeight: 800, marginBottom: 8 }}>Automatic sync</div>
+        <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>
+          When Live: a stock change in the ERP reaches the website in about 15 seconds, every linked product is re-checked every 3 minutes, and prices every 30 minutes.
+        </div>
+        {s.mode === 'live'
+          ? <button style={btn(false, true)} onClick={() => { if (confirm('Stop the automatic sync? The website keeps its current stock and prices.')) saveSettings({ mode: 'off' }); }}>Switch OFF</button>
+          : <button style={btn(true)} disabled={!ready || !dryDone}
+              title={!ready ? 'Finish the setup first' : !dryDone ? 'Run a dry run and check it first' : ''}
+              onClick={() => { if (confirm(`Go LIVE? Stock${s.price ? ' and prices' : ''} of ${st.linked} linked products will be changed on ${s.shop} automatically.`)) saveSettings({ mode: 'live' }); }}>
+              Go LIVE
+            </button>}
+        {s.mode !== 'live' && (!ready || !dryDone) && <div style={{ fontSize: 12.5, color: M.color.warn, marginTop: 8 }}>{!ready ? 'Store, location and permissions are needed first.' : 'Run a dry run (tab 4) and check it before going live.'}</div>}
+      </div>
+    </>
+  );
+}
+
+// ── Linking ───────────────────────────────────────────────────────────────
+function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void }) {
+  const [data, setData] = useState<{ products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string }[] } | null>(null);
+  const [err, setErr] = useState('');
+  const [filter, setFilter] = useState<'todo' | 'exact' | 'linked' | 'all'>('todo');
+  const [qtext, setQtext] = useState('');
+  const [picking, setPicking] = useState<string | null>(null);
+  const [pickQ, setPickQ] = useState('');
+  const load = () => api<any>('/shopify/candidates').then(d => { setData(d); setErr(''); }).catch(e => setErr(e?.message || 'Could not load'));
+  useEffect(() => { if (enabled) load(); }, [enabled]);
+  if (!enabled) return <div style={card}>Choose the store in Setup first.</div>;
+  if (err) return <div style={{ ...card, color: M.color.bad }}>{err}</div>;
+  if (!data) return <div style={card}>Reading products from Shopify…</div>;
+
+  const exact = (p: Cand) => !p.linked && p.suggestions[0]?.score >= 99;
+  const rows = data.products.filter(p => {
+    if (filter === 'todo' && (p.linked || p.stock <= 0)) return false;
+    if (filter === 'exact' && !exact(p)) return false;
+    if (filter === 'linked' && !p.linked) return false;
+    const t = qtext.toLowerCase();
+    return !t || p.model.toLowerCase().includes(t) || p.brand.toLowerCase().includes(t) || String(p.ean).includes(t);
+  });
+  const link = async (productId: string, variantId: string) => {
+    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId }) }); setPicking(null); await load(); onChange(); }
+    catch (e: any) { alert(e?.message || 'Could not link'); }
+  };
+  const unlink = async (productId: string) => {
+    if (!confirm('Unlink? The sync will stop changing this product on the website.')) return;
+    await api(`/shopify/links/${productId}`, { method: 'DELETE' }); await load(); onChange();
+  };
+  const flag = async (productId: string, f: Record<string, boolean>) => { await api(`/shopify/links/${productId}`, { method: 'PATCH', body: JSON.stringify(f) }); await load(); };
+  const exactCount = data.products.filter(exact).length;
+  const pickList = data.variants.filter(v => !pickQ || `${v.name} ${v.sku ?? ''}`.toLowerCase().includes(pickQ.toLowerCase())).slice(0, 40);
+
+  return (
+    <div style={card}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+        {([['todo', 'In stock, not linked'], ['exact', `Exact matches (${exactCount})`], ['linked', 'Linked'], ['all', 'All']] as const).map(([k, l]) =>
+          <button key={k} style={{ ...btn(filter === k), padding: '6px 10px' }} onClick={() => setFilter(k)}>{l}</button>)}
+        <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
+        {exactCount > 0 && <button style={btn(true)} onClick={async () => {
+          if (!confirm(`Link ${exactCount} products whose website SKU or barcode is exactly the same? Check a few in "Exact matches" first.`)) return;
+          try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); await load(); onChange(); }
+          catch (e: any) { alert(e?.message || 'Failed'); }
+        }}>✓ Link all exact matches</button>}
+      </div>
+      <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 8 }}>{rows.length} shown · Shopify products not linked here are never changed by the sync.</div>
+      <div style={{ maxHeight: '65vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={th}>ERP product</th><th style={th}>Stock</th><th style={th}>Website product</th><th style={th}></th></tr></thead>
+          <tbody>
+            {rows.slice(0, 400).map(p => (
+              <tr key={p.productId}>
+                <td style={td}><b>{p.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{p.brand} · {p.category ?? ''} · {p.ean}</div></td>
+                <td style={td}>{p.stock}</td>
+                <td style={td}>
+                  {p.linked ? (
+                    <>
+                      <div style={{ color: p.linked.missing ? M.color.bad : M.color.ink }}>🔗 {p.linked.name}</div>
+                      <div style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 12 }}>
+                        <label><input type="checkbox" checked={p.linked.syncStock} onChange={e => flag(p.productId, { syncStock: e.target.checked })} /> stock</label>
+                        <label><input type="checkbox" checked={p.linked.syncPrice} onChange={e => flag(p.productId, { syncPrice: e.target.checked })} /> price</label>
+                      </div>
+                    </>
+                  ) : p.suggestions.length ? p.suggestions.map(g => (
+                    <div key={g.variantId} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+                      <button style={{ ...btn(g.score >= 99), padding: '3px 9px', fontSize: 12 }} onClick={() => link(p.productId, g.variantId)}>Link</button>
+                      <span>{g.name}</span>
+                      <span style={{ fontSize: 11, color: g.score >= 99 ? M.color.good : M.color.warn }}>{g.why}{g.status !== 'ACTIVE' ? ` · ${g.status.toLowerCase()}` : ''}</span>
+                    </div>
+                  )) : <span style={{ color: M.color.faint }}>No match on the website</span>}
+                  {picking === p.productId && (
+                    <div style={{ marginTop: 6, padding: 8, background: '#f8fafc', borderRadius: 8 }}>
+                      <input autoFocus placeholder="Search website products" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ padding: 6, width: '100%', marginBottom: 6 }} />
+                      {pickList.map(v => <div key={v.variantId} style={{ display: 'flex', gap: 8, marginBottom: 3, alignItems: 'center' }}>
+                        <button style={{ ...btn(), padding: '2px 8px', fontSize: 12 }} onClick={() => link(p.productId, v.variantId)}>Link</button>
+                        <span style={{ fontSize: 12.5 }}>{v.name} <span style={{ color: M.color.faint }}>{v.sku}</span></span></div>)}
+                    </div>
+                  )}
+                </td>
+                <td style={td}>
+                  {p.linked ? <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => unlink(p.productId)}>Unlink</button>
+                    : <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(''); }}>Choose…</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ── Price rules ───────────────────────────────────────────────────────────
+function RulesTab() {
+  const [d, setD] = useState<{ rules: { brand: string; store: string }[]; brands: string[]; stores: string[] } | null>(null);
+  const load = () => api<any>('/shopify/rules').then(setD).catch(e => alert(e?.message));
+  useEffect(() => { load(); }, []);
+  const ruleOf = useMemo(() => new Map((d?.rules ?? []).map(r => [r.brand.trim().toLowerCase(), r.store])), [d]);
+  if (!d) return <div style={card}>Loading…</div>;
+  const set = async (brand: string, store: string) => {
+    try { setD(await api<any>('/shopify/rules', { method: 'PUT', body: JSON.stringify({ brand, store: store || null }) })); }
+    catch (e: any) { alert(e?.message || 'Could not save'); }
+  };
+  return (
+    <div style={card}>
+      <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>
+        Choose whose price the website follows for each brand. “Don’t change” leaves that brand’s website prices as they are. Prices come from Market Prices (selling price on the page, bank offers not deducted).
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 8 }}>
+        {d.brands.map(b => {
+          const cur = ruleOf.get(b.trim().toLowerCase()) ?? '';
+          return (
+            <div key={b} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', border: `1px solid ${cur ? '#93c5fd' : M.color.line}`, borderRadius: 8, background: cur ? M.color.brandBg : '#fff' }}>
+              <span style={{ flex: 1, fontWeight: 700, fontSize: 13 }}>{b}</span>
+              <select value={cur} onChange={e => set(b, e.target.value)} style={{ padding: 5, borderRadius: 6 }}>
+                <option value="">Don’t change</option>
+                {d.stores.map(s => <option key={s} value={s}>{STORE_LABEL[s] ?? s}</option>)}
+              </select>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Dry run & log ─────────────────────────────────────────────────────────
+function RunTab({ st, ready, reload }: { st: Status; ready: boolean; reload: () => void }) {
+  const [summary, setSummary] = useState<RunSummary | null>(st.lastRun);
+  const [rows, setRows] = useState<LogRow[] | null>(null);
+  const [running, setRunning] = useState(false);
+  const [show, setShow] = useState<'changes' | 'all'>('changes');
+  const loadRun = (id: string) => api<LogRow[]>(`/shopify/log?runId=${encodeURIComponent(id)}&limit=2000`).then(setRows);
+  useEffect(() => { if (st.lastRun) loadRun(st.lastRun.runId); else api<LogRow[]>('/shopify/log').then(setRows); }, []);
+  const go = async (dry: boolean) => {
+    if (!dry && !confirm('Apply these changes to the website now?')) return;
+    setRunning(true);
+    try { const r = await api<RunSummary>('/shopify/run', { method: 'POST', body: JSON.stringify({ dry }) }, true, 180_000); setSummary(r); await loadRun(r.runId); reload(); }
+    catch (e: any) { alert(e?.message || 'Run failed'); }
+    finally { setRunning(false); }
+  };
+  const shown = (rows ?? []).filter(r => show === 'all' || r.status !== 'skipped');
+  const tone = (s: string) => (s === 'applied' ? M.color.good : s === 'failed' ? M.color.bad : s === 'held' ? M.color.warn : s === 'planned' ? M.color.brand : M.color.muted);
+
+  return (
+    <>
+      <div style={card}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button style={btn(true)} disabled={!ready || running} onClick={() => go(true)}>{running ? 'Working…' : '▶ Dry run (changes nothing)'}</button>
+          <button style={btn()} disabled={!ready || running || !summary?.dry} title="Only after a dry run" onClick={() => go(false)}>Apply now</button>
+          {!ready && <span style={{ fontSize: 12.5, color: M.color.warn }}>Finish Setup first.</span>}
+        </div>
+        {summary && (
+          <div style={{ marginTop: 12, fontSize: 13 }}>
+            <b>{summary.dry ? 'Dry run' : 'Live run'}</b> · {when(summary.at)} · {summary.linked} linked ·{' '}
+            <span style={{ color: M.color.brand }}>{summary.stockChanges} stock</span> ·{' '}
+            <span style={{ color: M.color.brand }}>{summary.priceChanges} price</span> ·{' '}
+            <span style={{ color: M.color.warn }}>{summary.held} held</span> ·{' '}
+            <span style={{ color: summary.failed ? M.color.bad : M.color.muted }}>{summary.failed} failed</span> · {summary.skipped} skipped
+          </div>
+        )}
+        {st.lastLiveRun && <div style={{ fontSize: 12, color: M.color.muted, marginTop: 4 }}>Last change made on the website: {when(st.lastLiveRun.at)} ({st.lastLiveRun.trigger})</div>}
+      </div>
+      <div style={card}>
+        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          <button style={{ ...btn(show === 'changes'), padding: '5px 10px' }} onClick={() => setShow('changes')}>Changes</button>
+          <button style={{ ...btn(show === 'all'), padding: '5px 10px' }} onClick={() => setShow('all')}>Include skipped</button>
+        </div>
+        {!rows ? 'Loading…' : !shown.length ? <span style={{ color: M.color.muted }}>Nothing to change — website already matches.</span> : (
+          <div style={{ maxHeight: '60vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead><tr><th style={th}>Product</th><th style={th}>What</th><th style={th}>Website now</th><th style={th}>New</th><th style={th}>Status</th><th style={th}>Why</th></tr></thead>
+              <tbody>{shown.map(r => (
+                <tr key={r.id}>
+                  <td style={td}>{r.name}</td>
+                  <td style={td}>{r.kind}</td>
+                  <td style={td}>{r.kind === 'price' ? rs(r.oldValue as any) : r.oldValue}</td>
+                  <td style={td}><b>{r.kind === 'price' ? rs(r.newValue as any) : r.newValue}</b></td>
+                  <td style={{ ...td, color: tone(r.status), fontWeight: 700 }}>{r.status}</td>
+                  <td style={{ ...td, fontSize: 12, color: M.color.muted }}>{r.reason}</td>
+                </tr>))}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ── Holds ─────────────────────────────────────────────────────────────────
+function HoldsTab({ reload }: { reload: () => void }) {
+  const [rows, setRows] = useState<Hold[] | null>(null);
+  const load = () => api<Hold[]>('/shopify/holds').then(setRows).catch(e => alert(e?.message));
+  useEffect(() => { load(); }, []);
+  const act = async (id: string, what: 'approve' | 'reject') => {
+    try { await api(`/shopify/holds/${id}/${what}`, { method: 'POST' }); await load(); reload(); }
+    catch (e: any) { alert(e?.message || 'Failed'); }
+  };
+  if (!rows) return <div style={card}>Loading…</div>;
+  if (!rows.length) return <div style={card}>No price changes waiting. Prices that break a safety rule show up here.</div>;
+  return (
+    <div style={card}>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead><tr><th style={th}>Product</th><th style={th}>Website now</th><th style={th}>Store price</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}></th></tr></thead>
+        <tbody>{rows.map(h => (
+          <tr key={h.productId}>
+            <td style={td}><b>{h.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{h.brand} · {STORE_LABEL[h.store] ?? h.store}</div></td>
+            <td style={td}>{rs(h.currentPrice)}</td>
+            <td style={td}><b>{rs(h.proposedPrice)}</b></td>
+            <td style={td}>{rs(h.mrp)} / {rs(h.cost)}</td>
+            <td style={{ ...td, color: M.color.warn }}>{h.reason}</td>
+            <td style={td}>
+              <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} onClick={() => { if (confirm(`Set the website price to ${rs(h.proposedPrice)}?`)) act(h.productId, 'approve'); }}>Approve</button>
+              <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} onClick={() => act(h.productId, 'reject')}>Reject</button>
+            </td>
+          </tr>))}</tbody>
+      </table>
+    </div>
+  );
+}
