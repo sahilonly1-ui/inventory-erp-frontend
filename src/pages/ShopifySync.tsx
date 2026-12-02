@@ -16,7 +16,7 @@ interface Settings { shop: string | null; locationId: string | null; mode: 'off'
 interface RunSummary { runId: string; dry: boolean; trigger: string; at: string; linked: number; stockChanges: number; priceChanges: number; held: number; failed: number; skipped: number; ms: number }
 interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; linked: number; pendingHolds: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
-interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[] }
+interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[] }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
 interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string }
 
@@ -171,7 +171,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
 function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void }) {
   const [data, setData] = useState<{ products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string }[] } | null>(null);
   const [err, setErr] = useState('');
-  const [filter, setFilter] = useState<'todo' | 'exact' | 'linked' | 'all'>('todo');
+  const [filter, setFilter] = useState<'todo' | 'exact' | 'linked' | 'check' | 'all'>('todo');
   const [qtext, setQtext] = useState('');
   const [picking, setPicking] = useState<string | null>(null);
   const [pickQ, setPickQ] = useState('');
@@ -187,6 +187,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
     if (filter === 'todo' && (p.linked || p.stock <= 0)) return false;
     if (filter === 'exact' && !exact(p)) return false;
     if (filter === 'linked' && !p.linked) return false;
+    if (filter === 'check' && !(p.linked?.check || p.linked?.missing)) return false;
     const t = qtext.toLowerCase();
     return !t || p.model.toLowerCase().includes(t) || p.brand.toLowerCase().includes(t) || String(p.ean).includes(t);
   });
@@ -200,12 +201,13 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   };
   const flag = async (productId: string, f: Record<string, boolean>) => { await api(`/shopify/links/${productId}`, { method: 'PATCH', body: JSON.stringify(f) }); await load(); };
   const exactCount = data.products.filter(exact).length;
+  const checkCount = data.products.filter(p => p.linked?.check || p.linked?.missing).length;
   const pickList = data.variants.filter(v => !pickQ || `${v.name} ${v.sku ?? ''}`.toLowerCase().includes(pickQ.toLowerCase())).slice(0, 40);
 
   return (
     <div style={card}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-        {([['todo', 'In stock, not linked'], ['exact', `Exact matches (${exactCount})`], ['linked', 'Linked'], ['all', 'All']] as const).map(([k, l]) =>
+        {([['todo', 'In stock, not linked'], ['exact', `Exact matches (${exactCount})`], ['linked', 'Linked'], ['check', `⚠ Check links (${checkCount})`], ['all', 'All']] as const).map(([k, l]) =>
           <button key={k} style={{ ...btn(filter === k), padding: '6px 10px' }} onClick={() => setFilter(k)}>{l}</button>)}
         <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
         {exactCount > 0 && <button style={btn(true)} onClick={async () => {
@@ -226,7 +228,8 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                 <td style={td}>
                   {p.linked ? (
                     <>
-                      <div style={{ color: p.linked.missing ? M.color.bad : M.color.ink }}>🔗 {p.linked.name}</div>
+                      <div style={{ color: p.linked.missing || p.linked.check ? M.color.bad : M.color.ink }}>🔗 {p.linked.name}</div>
+                      {p.linked.check && <div style={{ fontSize: 11.5, color: M.color.bad }}>⚠ colour/variant in the ERP name is not in the website name — check, unlink if wrong</div>}
                       <div style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 12 }}>
                         <label><input type="checkbox" checked={p.linked.syncStock} onChange={e => flag(p.productId, { syncStock: e.target.checked })} /> stock</label>
                         <label><input type="checkbox" checked={p.linked.syncPrice} onChange={e => flag(p.productId, { syncPrice: e.target.checked })} /> price</label>
