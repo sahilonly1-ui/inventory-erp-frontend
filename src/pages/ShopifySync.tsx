@@ -29,6 +29,9 @@ const btn = (primary = false, danger = false): React.CSSProperties => ({
 });
 const card: React.CSSProperties = { background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 12, padding: 16, marginBottom: 14 };
 const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 12, color: M.color.muted, borderBottom: `1px solid ${M.color.line}`, position: 'sticky', top: 0, background: '#f8fafc', zIndex: 1 };
+// The app's global form styles make inputs full-width; ticks and radios here stay small.
+const tickBox: React.CSSProperties = { width: 16, height: 16, minWidth: 16, margin: 0, padding: 0, flex: 'none', accentColor: M.color.brand, cursor: 'pointer' };
+const flagLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 5, fontSize: 12 };
 const td: React.CSSProperties = { padding: '8px 10px', fontSize: 13, borderBottom: `1px solid ${M.color.line}`, verticalAlign: 'top' };
 
 export default function ShopifySync() {
@@ -102,7 +105,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
           ? <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>The app is not installed on any store yet.</div>
           : <div style={{ fontSize: 13, marginBottom: 10 }}>Installed on: {st.shops.map(x => <b key={x.shop} style={{ marginRight: 10 }}>{x.shop}</b>)}</div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input value={shopInput} onChange={e => setShopInput(e.target.value.trim())} style={{ padding: '8px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 280 }} />
+          <input value={shopInput} onChange={e => setShopInput(e.target.value.trim())} style={{ width: 320, padding: '8px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 280 }} />
           <a href={`${backend}/auth?shop=${encodeURIComponent(shopInput)}`} target="_blank" rel="noreferrer" style={{ ...btn(true), textDecoration: 'none' }}>
             {st.shops.some(x => x.shop === shopInput) ? 'Re-install / update permissions' : 'Install app on this store'}
           </a>
@@ -138,14 +141,14 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
       <div style={card}>
         <div style={{ fontWeight: 800, marginBottom: 8 }}>Safety limits</div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
-          <label>Hold a price change bigger than <input value={pct} onChange={e => setPct(e.target.value)} style={{ width: 50, padding: 5 }} /> %</label>
-          <label>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 50, padding: 5 }} /> hours</label>
+          <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Hold a price change bigger than <input value={pct} onChange={e => setPct(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> %</label>
+          <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> hours</label>
           <button style={btn()} onClick={() => saveSettings({ maxChangePct: Number(pct), maxAgeHours: Number(age) })}>Save limits</button>
         </div>
         <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Always held for approval: above MRP, below cost price, website has no price yet. A missing, unclear or old store price never changes the website.</div>
         <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
-          <label><input type="checkbox" checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
-          <label><input type="checkbox" checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
+          <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
+          <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
         </div>
       </div>
 
@@ -172,9 +175,14 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   const [data, setData] = useState<{ products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string }[] } | null>(null);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'todo' | 'exact' | 'linked' | 'check' | 'all'>('todo');
+  const [cat, setCat] = useState('');
+  const [brand, setBrand] = useState('');
   const [qtext, setQtext] = useState('');
   const [picking, setPicking] = useState<string | null>(null);
   const [pickQ, setPickQ] = useState('');
+  // Ticked rows: ERP product → the website variant it will be linked to.
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
   // Reads every website product from Shopify and compares it with the ERP: allow up to 2 minutes.
   const load = () => { setErr(''); return api<any>('/shopify/candidates', {}, true, 120_000).then(d => { setData(d); setErr(''); }).catch(e => setErr(e?.message || 'Could not load')); };
   useEffect(() => { if (enabled) load(); }, [enabled]);
@@ -183,16 +191,54 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   if (!data) return <div style={card}>Reading products from Shopify…</div>;
 
   const exact = (p: Cand) => !p.linked && p.suggestions[0]?.score >= 99;
+  const categories = [...new Set(data.products.map(p => p.category || '(no category)'))].sort();
+  const brands = [...new Set(data.products.filter(p => !cat || (p.category || '(no category)') === cat).map(p => p.brand))].sort();
   const rows = data.products.filter(p => {
     if (filter === 'todo' && (p.linked || p.stock <= 0)) return false;
     if (filter === 'exact' && !exact(p)) return false;
     if (filter === 'linked' && !p.linked) return false;
     if (filter === 'check' && !(p.linked?.check || p.linked?.missing)) return false;
+    if (cat && (p.category || '(no category)') !== cat) return false;
+    if (brand && p.brand !== brand) return false;
     const t = qtext.toLowerCase();
     return !t || p.model.toLowerCase().includes(t) || p.brand.toLowerCase().includes(t) || String(p.ean).includes(t);
   });
+  const selectable = rows.slice(0, 1500).filter(p => !p.linked && p.suggestions.length);
+  const shownChosen = selectable.filter(p => chosen[p.productId]);
+  const allTicked = selectable.length > 0 && shownChosen.length === selectable.length;
+  const nChosen = Object.keys(chosen).length;
+  const sugOf = (p: Cand, v: string) => p.suggestions.find(g => g.variantId === v);
+
+  const tick = (p: Cand, on: boolean, variantId = chosen[p.productId] ?? p.suggestions[0]?.variantId) => setChosen(c => {
+    const n = { ...c };
+    if (on && variantId) n[p.productId] = variantId; else delete n[p.productId];
+    return n;
+  });
+  const tickAll = (on: boolean, onlyExact = false) => setChosen(c => {
+    const n = { ...c };
+    for (const p of selectable) {
+      if (on && (!onlyExact || exact(p))) n[p.productId] = n[p.productId] ?? p.suggestions[0].variantId;
+      if (!on) delete n[p.productId];
+    }
+    return n;
+  });
+  const linkSelected = async () => {
+    const pairs = Object.entries(chosen).map(([productId, variantId]) => ({ productId, variantId }));
+    const byId = new Map(data.products.map(p => [p.productId, p]));
+    const notExact = pairs.filter(x => (sugOf(byId.get(x.productId)!, x.variantId)?.score ?? 0) < 99).length;
+    const dupes = pairs.length - new Set(pairs.map(x => x.variantId)).size;
+    if (!confirm(`Link ${pairs.length} selected products?` + (notExact ? `\n\n⚠ ${notExact} of them are NOT exact matches (only similar names) — make sure you checked them.` : '') + (dupes ? `\n\n⚠ ${dupes} website products are chosen twice — those will be skipped.` : ''))) return;
+    setSaving(true);
+    try {
+      const r: any = await api('/shopify/links/bulk', { method: 'POST', body: JSON.stringify({ pairs }) }, true, 120_000);
+      const names = new Map(data.products.map(p => [p.productId, p.model]));
+      alert(`Linked ${r.linked}.` + (r.skipped ? `\nSkipped ${r.skipped}:\n` + r.problems.slice(0, 15).map((x: any) => `• ${names.get(x.productId) ?? x.productId}: ${x.reason}`).join('\n') : ''));
+      setChosen({}); await load(); onChange();
+    } catch (e: any) { alert(e?.message || 'Could not link'); }
+    finally { setSaving(false); }
+  };
   const link = async (productId: string, variantId: string) => {
-    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId }) }); setPicking(null); await load(); onChange(); }
+    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId }) }); setPicking(null); setChosen(c => { const n = { ...c }; delete n[productId]; return n; }); await load(); onChange(); }
     catch (e: any) { alert(e?.message || 'Could not link'); }
   };
   const unlink = async (productId: string) => {
@@ -203,26 +249,53 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   const exactCount = data.products.filter(exact).length;
   const checkCount = data.products.filter(p => p.linked?.check || p.linked?.missing).length;
   const pickList = data.variants.filter(v => !pickQ || `${v.name} ${v.sku ?? ''}`.toLowerCase().includes(pickQ.toLowerCase())).slice(0, 40);
+  const sel: React.CSSProperties = { width: 200, padding: '7px 8px', border: `1px solid ${M.color.line}`, borderRadius: 8, maxWidth: 220 };
 
   return (
     <div style={card}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
         {([['todo', 'In stock, not linked'], ['exact', `Exact matches (${exactCount})`], ['linked', 'Linked'], ['check', `⚠ Check links (${checkCount})`], ['all', 'All']] as const).map(([k, l]) =>
           <button key={k} style={{ ...btn(filter === k), padding: '6px 10px' }} onClick={() => setFilter(k)}>{l}</button>)}
-        <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
-        {exactCount > 0 && <button style={btn(true)} onClick={async () => {
-          if (!confirm(`Link ${exactCount} products whose website SKU or barcode is exactly the same? Check a few in "Exact matches" first.`)) return;
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+        <select value={cat} onChange={e => { setCat(e.target.value); setBrand(''); }} style={sel}>
+          <option value="">All categories</option>
+          {categories.map(c => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <select value={brand} onChange={e => setBrand(e.target.value)} style={sel}>
+          <option value="">All brands</option>
+          {brands.map(b => <option key={b} value={b}>{b}</option>)}
+        </select>
+        <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ width: 260, padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
+        {(cat || brand || qtext) && <button style={{ ...btn(), padding: '6px 10px' }} onClick={() => { setCat(''); setBrand(''); setQtext(''); }}>Clear filters</button>}
+        {exactCount > 0 && !cat && !brand && <button style={btn()} onClick={async () => {
+          if (!confirm(`Link all ${exactCount} exact matches (every category)? Check a few in "Exact matches" first.`)) return;
           try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }, true, 120_000); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); await load(); onChange(); }
           catch (e: any) { alert(e?.message || 'Failed'); }
         }}>✓ Link all exact matches</button>}
       </div>
-      <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 8 }}>{rows.length} shown · Shopify products not linked here are never changed by the sync.</div>
+
+      {selectable.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', marginBottom: 8, background: nChosen ? M.color.brandBg : '#f8fafc', borderRadius: 8, position: 'sticky', top: 0, zIndex: 2 }}>
+          <span style={{ fontSize: 13 }}><b>{nChosen}</b> selected</span>
+          <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true, true)}>Select exact matches shown</button>
+          <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true)}>Select all shown ({selectable.length})</button>
+          {nChosen > 0 && <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => setChosen({})}>Clear selection</button>}
+          <button style={{ ...btn(true), marginLeft: 'auto' }} disabled={!nChosen || saving} onClick={linkSelected}>{saving ? 'Linking…' : `🔗 Link selected (${nChosen})`}</button>
+        </div>
+      )}
+      <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 8 }}>{rows.length} shown · tick a row to select its top match, or click a different match to choose it · Shopify products not linked here are never changed.</div>
       <div style={{ maxHeight: '65vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead><tr><th style={th}>ERP product</th><th style={th}>Stock</th><th style={th}>Website product</th><th style={th}></th></tr></thead>
+          <thead><tr>
+            <th style={{ ...th, width: 34 }}> <input type="checkbox" style={tickBox} title="Select all shown" checked={allTicked} disabled={!selectable.length} onChange={e => tickAll(e.target.checked)} /></th>
+            <th style={th}>ERP product</th><th style={th}>Stock</th><th style={th}>Website product</th><th style={th}></th></tr></thead>
           <tbody>
-            {rows.slice(0, 400).map(p => (
-              <tr key={p.productId}>
+            {rows.slice(0, 1500).map(p => {
+              const pick = chosen[p.productId];
+              return (
+              <tr key={p.productId} style={{ background: pick ? '#f5f9ff' : undefined }}>
+                <td style={td}>{!p.linked && p.suggestions.length > 0 && <input type="checkbox" style={tickBox} checked={!!pick} onChange={e => tick(p, e.target.checked)} />}</td>
                 <td style={td}><b>{p.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{p.brand} · {p.category ?? ''} · {p.ean}</div></td>
                 <td style={td}>{p.stock}</td>
                 <td style={td}>
@@ -231,16 +304,17 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                       <div style={{ color: p.linked.missing || p.linked.check ? M.color.bad : M.color.ink }}>🔗 {p.linked.name}</div>
                       {p.linked.check && <div style={{ fontSize: 11.5, color: M.color.bad }}>⚠ colour/variant in the ERP name is not in the website name — check, unlink if wrong</div>}
                       <div style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 12 }}>
-                        <label><input type="checkbox" checked={p.linked.syncStock} onChange={e => flag(p.productId, { syncStock: e.target.checked })} /> stock</label>
-                        <label><input type="checkbox" checked={p.linked.syncPrice} onChange={e => flag(p.productId, { syncPrice: e.target.checked })} /> price</label>
+                        <label style={flagLabel}><input type="checkbox" style={tickBox} checked={p.linked.syncStock} onChange={e => flag(p.productId, { syncStock: e.target.checked })} /> stock</label>
+                        <label style={flagLabel}><input type="checkbox" style={tickBox} checked={p.linked.syncPrice} onChange={e => flag(p.productId, { syncPrice: e.target.checked })} /> price</label>
                       </div>
                     </>
                   ) : p.suggestions.length ? p.suggestions.map(g => (
-                    <div key={g.variantId} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-                      <button style={{ ...btn(g.score >= 99), padding: '3px 9px', fontSize: 12 }} onClick={() => link(p.productId, g.variantId)}>Link</button>
-                      <span>{g.name}</span>
-                      <span style={{ fontSize: 11, color: g.score >= 99 ? M.color.good : M.color.warn }}>{g.why}{g.status !== 'ACTIVE' ? ` · ${g.status.toLowerCase()}` : ''}</span>
-                    </div>
+                    <label key={g.variantId} style={{ display: 'flex', flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 4, cursor: 'pointer', textAlign: 'left', fontSize: 13 }}>
+                      <input type="radio" style={tickBox} name={`pick-${p.productId}`} checked={pick === g.variantId} onChange={() => tick(p, true, g.variantId)} />
+                      <span style={{ fontWeight: pick === g.variantId ? 700 : 400 }}>{g.name}</span>
+                      <span style={{ fontSize: 11, color: g.score >= 99 ? M.color.good : M.color.warn, whiteSpace: 'nowrap' }}>{g.why}{g.status !== 'ACTIVE' ? ` · ${g.status.toLowerCase()}` : ''}</span>
+                      <button style={{ ...btn(g.score >= 99), padding: '2px 8px', fontSize: 11.5, marginLeft: 'auto' }} onClick={e => { e.preventDefault(); link(p.productId, g.variantId); }}>Link</button>
+                    </label>
                   )) : <span style={{ color: M.color.faint }}>No match on the website</span>}
                   {picking === p.productId && (
                     <div style={{ marginTop: 6, padding: 8, background: '#f8fafc', borderRadius: 8 }}>
@@ -256,9 +330,10 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                     : <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(''); }}>Choose…</button>}
                 </td>
               </tr>
-            ))}
+            ); })}
           </tbody>
         </table>
+        {rows.length > 1500 && <div style={{ padding: 10, fontSize: 12.5, color: M.color.muted }}>Showing first 1500 — use the category / brand filters to narrow down.</div>}
       </div>
     </div>
   );
