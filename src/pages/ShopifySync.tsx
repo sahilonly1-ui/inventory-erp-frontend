@@ -175,10 +175,11 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   const [qtext, setQtext] = useState('');
   const [picking, setPicking] = useState<string | null>(null);
   const [pickQ, setPickQ] = useState('');
-  const load = () => api<any>('/shopify/candidates').then(d => { setData(d); setErr(''); }).catch(e => setErr(e?.message || 'Could not load'));
+  // Reads every website product from Shopify and compares it with the ERP: allow up to 2 minutes.
+  const load = () => { setErr(''); return api<any>('/shopify/candidates', {}, true, 120_000).then(d => { setData(d); setErr(''); }).catch(e => setErr(e?.message || 'Could not load')); };
   useEffect(() => { if (enabled) load(); }, [enabled]);
   if (!enabled) return <div style={card}>Choose the store in Setup first.</div>;
-  if (err) return <div style={{ ...card, color: M.color.bad }}>{err}</div>;
+  if (err) return <div style={{ ...card, color: M.color.bad }}>{err} <button style={{ ...btn(), marginLeft: 10 }} onClick={() => { setData(null); load(); }}>⟳ Try again</button></div>;
   if (!data) return <div style={card}>Reading products from Shopify…</div>;
 
   const exact = (p: Cand) => !p.linked && p.suggestions[0]?.score >= 99;
