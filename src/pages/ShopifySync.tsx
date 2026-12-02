@@ -34,12 +34,15 @@ const tickBox: React.CSSProperties = { width: 16, height: 16, minWidth: 16, marg
 const flagLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 5, fontSize: 12 };
 const td: React.CSSProperties = { padding: '8px 10px', fontSize: 13, borderBottom: `1px solid ${M.color.line}`, verticalAlign: 'top' };
 
+let statusCache: Status | null = null;
+
 export default function ShopifySync() {
   const { user } = useAuth();
   const isAdmin = (user?.permissions ?? []).includes('*');
   const isPhone = useIsPhone();
   const [tab, setTab] = useState<Tab>('setup');
-  const [st, setSt] = useState<Status | null>(null);
+  const [st, setStRaw] = useState<Status | null>(statusCache);
+  const setSt = (x: Status) => { statusCache = x; setStRaw(x); };
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
 
@@ -171,8 +174,14 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
 }
 
 // ── Linking ───────────────────────────────────────────────────────────────
+type LinkData = { products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string }[]; shopifyReadAt?: number };
+// Kept while the page is open, so switching tabs shows the list at once (refreshed quietly behind).
+let linkCache: LinkData | null = null;
+
 function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void }) {
-  const [data, setData] = useState<{ products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string }[] } | null>(null);
+  const [data, setDataRaw] = useState<LinkData | null>(linkCache);
+  const setData = (d: LinkData | null | ((x: LinkData | null) => LinkData | null)) => setDataRaw(prev => { const n = typeof d === 'function' ? d(prev) : d; linkCache = n; return n; });
+  const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'todo' | 'exact' | 'linked' | 'check' | 'all'>('todo');
   const [cat, setCat] = useState('');
@@ -184,7 +193,14 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   // Reads every website product from Shopify and compares it with the ERP: allow up to 2 minutes.
-  const load = () => { setErr(''); return api<any>('/shopify/candidates', {}, true, 120_000).then(d => { setData(d); setErr(''); }).catch(e => setErr(e?.message || 'Could not load')); };
+  // The list stays on screen while it reloads; only a failure with nothing to show replaces it.
+  const load = (fresh = false) => {
+    setRefreshing(true);
+    return api<LinkData>(`/shopify/candidates${fresh ? '?fresh=1' : ''}`, {}, true, 120_000)
+      .then(d => { setData(d); setErr(''); })
+      .catch(e => { if (!linkCache) setErr(e?.message || 'Could not load'); else alert(e?.message || 'Could not refresh'); })
+      .finally(() => setRefreshing(false));
+  };
   useEffect(() => { if (enabled) load(); }, [enabled]);
   if (!enabled) return <div style={card}>Choose the store in Setup first.</div>;
   if (err) return <div style={{ ...card, color: M.color.bad }}>{err} <button style={{ ...btn(), marginLeft: 10 }} onClick={() => { setData(null); load(); }}>⟳ Try again</button></div>;
@@ -232,20 +248,41 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
     try {
       const r: any = await api('/shopify/links/bulk', { method: 'POST', body: JSON.stringify({ pairs }) }, true, 120_000);
       const names = new Map(data.products.map(p => [p.productId, p.model]));
+      const failed = new Set((r.problems ?? []).map((x: any) => x.productId));
+      markLinked(pairs.filter(x => !failed.has(x.productId)).map(x => ({ ...x, name: nameOf(x.productId, x.variantId) })));
+      setChosen({}); onChange(); load();
       alert(`Linked ${r.linked}.` + (r.skipped ? `\nSkipped ${r.skipped}:\n` + r.problems.slice(0, 15).map((x: any) => `• ${names.get(x.productId) ?? x.productId}: ${x.reason}`).join('\n') : ''));
-      setChosen({}); await load(); onChange();
     } catch (e: any) { alert(e?.message || 'Could not link'); }
     finally { setSaving(false); }
   };
+  // Shown as linked at once; the server's answer then confirms it (or the row is put back).
+  const markLinked = (pairs: { productId: string; variantId: string; name: string }[]) => setData(d => d && ({
+    ...d,
+    products: d.products.map(p => { const x = pairs.find(y => y.productId === p.productId); return x ? { ...p, linked: { variantId: x.variantId, name: x.name, missing: false, check: false, syncStock: true, syncPrice: true }, suggestions: [] } : p; }),
+    variants: d.variants.filter(v => !pairs.some(x => x.variantId === v.variantId)),
+  }));
+  const nameOf = (productId: string, variantId: string) => {
+    const p = data.products.find(x => x.productId === productId);
+    return p?.suggestions.find(g => g.variantId === variantId)?.name ?? data.variants.find(v => v.variantId === variantId)?.name ?? '…';
+  };
   const link = async (productId: string, variantId: string) => {
-    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId }) }); setPicking(null); setChosen(c => { const n = { ...c }; delete n[productId]; return n; }); await load(); onChange(); }
-    catch (e: any) { alert(e?.message || 'Could not link'); }
+    const before = data;
+    markLinked([{ productId, variantId, name: nameOf(productId, variantId) }]);
+    setPicking(null); setChosen(c => { const n = { ...c }; delete n[productId]; return n; });
+    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId }) }); onChange(); }
+    catch (e: any) { setData(before); alert(e?.message || 'Could not link'); }
   };
   const unlink = async (productId: string) => {
     if (!confirm('Unlink? The sync will stop changing this product on the website.')) return;
-    await api(`/shopify/links/${productId}`, { method: 'DELETE' }); await load(); onChange();
+    try { await api(`/shopify/links/${productId}`, { method: 'DELETE' }); onChange(); load(); }
+    catch (e: any) { alert(e?.message || 'Could not unlink'); }
   };
-  const flag = async (productId: string, f: Record<string, boolean>) => { await api(`/shopify/links/${productId}`, { method: 'PATCH', body: JSON.stringify(f) }); await load(); };
+  const flag = async (productId: string, f: Record<string, boolean>) => {
+    const before = data;
+    setData(d => d && ({ ...d, products: d.products.map(p => p.productId === productId && p.linked ? { ...p, linked: { ...p.linked, ...f } } : p) }));
+    try { await api(`/shopify/links/${productId}`, { method: 'PATCH', body: JSON.stringify(f) }); }
+    catch (e: any) { setData(before); alert(e?.message || 'Could not save'); }
+  };
   const exactCount = data.products.filter(exact).length;
   const checkCount = data.products.filter(p => p.linked?.check || p.linked?.missing).length;
   const pickList = data.variants.filter(v => !pickQ || `${v.name} ${v.sku ?? ''}`.toLowerCase().includes(pickQ.toLowerCase())).slice(0, 40);
@@ -268,9 +305,13 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
         </select>
         <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ width: 260, padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
         {(cat || brand || qtext) && <button style={{ ...btn(), padding: '6px 10px' }} onClick={() => { setCat(''); setBrand(''); setQtext(''); }}>Clear filters</button>}
+        <button style={{ ...btn(), padding: '6px 10px' }} disabled={refreshing} title="Read the website products again (after adding or changing products on Shopify)" onClick={() => load(true)}>
+          {refreshing ? '⟳ Updating…' : '⟳ Refresh from Shopify'}
+        </button>
+        {data.shopifyReadAt && <span style={{ fontSize: 11.5, color: M.color.faint }}>website read {Math.max(0, Math.round((Date.now() - data.shopifyReadAt) / 60000))} min ago</span>}
         {exactCount > 0 && !cat && !brand && <button style={btn()} onClick={async () => {
           if (!confirm(`Link all ${exactCount} exact matches (every category)? Check a few in "Exact matches" first.`)) return;
-          try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }, true, 120_000); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); await load(); onChange(); }
+          try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }, true, 120_000); await load(); onChange(); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); }
           catch (e: any) { alert(e?.message || 'Failed'); }
         }}>✓ Link all exact matches</button>}
       </div>
