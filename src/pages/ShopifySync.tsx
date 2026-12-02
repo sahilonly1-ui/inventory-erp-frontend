@@ -210,7 +210,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
         <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
         {exactCount > 0 && <button style={btn(true)} onClick={async () => {
           if (!confirm(`Link ${exactCount} products whose website SKU or barcode is exactly the same? Check a few in "Exact matches" first.`)) return;
-          try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); await load(); onChange(); }
+          try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }, true, 120_000); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); await load(); onChange(); }
           catch (e: any) { alert(e?.message || 'Failed'); }
         }}>✓ Link all exact matches</button>}
       </div>
