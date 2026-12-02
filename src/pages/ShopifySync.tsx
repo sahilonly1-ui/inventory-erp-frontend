@@ -9,7 +9,7 @@ import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
 //   3. a dry run has been checked, and
 //   4. the switch is set to Live.
 
-type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds';
+type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds' | 'new';
 const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
 
 interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number }
@@ -61,7 +61,7 @@ export default function ShopifySync() {
 
   const s = st?.settings;
   const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
-  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`]];
+  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings']];
 
   return (
     <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, margin: '0 auto' }}>
@@ -85,6 +85,7 @@ export default function ShopifySync() {
       {st && tab === 'rules' && <RulesTab />}
       {st && tab === 'run' && <RunTab st={st} ready={ready} reload={load} />}
       {st && tab === 'holds' && <HoldsTab reload={load} />}
+      {st && tab === 'new' && <NewListingsTab shop={st.settings.shop} />}
     </div>
   );
 }
@@ -191,6 +192,8 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   const [pickQ, setPickQ] = useState('');
   // Ticked rows: ERP product → the website variant it will be linked to.
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  // Ticked rows that have no website product: new listings to create.
+  const [createSel, setCreateSel] = useState<Record<string, true>>({});
   const [saving, setSaving] = useState(false);
   // Reads every website product from Shopify and compares it with the ERP: allow up to 2 minutes.
   // The list stays on screen while it reloads; only a failure with nothing to show replaces it.
@@ -285,7 +288,25 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   };
   const exactCount = data.products.filter(exact).length;
   const checkCount = data.products.filter(p => p.linked?.check || p.linked?.missing).length;
-  const pickList = data.variants.filter(v => !pickQ || `${v.name} ${v.sku ?? ''}`.toLowerCase().includes(pickQ.toLowerCase())).slice(0, 40);
+  // Website products for "Choose…": every typed word must match; opens on the product's brand.
+  const pickList = (() => {
+    const words = pickQ.toLowerCase().split(/\s+/).filter(Boolean);
+    return data.variants.filter(v => { const t = `${v.name} ${v.sku ?? ''} ${v.vendor ?? ''}`.toLowerCase(); return words.every(w => t.includes(w)); }).slice(0, 40);
+  })();
+  // Rows with no website product at all: these can get a new listing.
+  const creatable = rows.slice(0, 1500).filter(p => !p.linked && !p.suggestions.length && !/deleted in ERP/.test(p.model));
+  const nCreate = Object.keys(createSel).length;
+  const createListings = async (ids: string[]) => {
+    if (!ids.length) return;
+    if (!confirm(`Create ${ids.length === 1 ? 'a new website listing' : `website listings for ${ids.length} products`}?\n\nOne listing per model + variant with every colour as an option. Photos and highlights are read from the store in that brand's price rule; price (same for all colours), MRP, stock and specs come from the ERP. It is published straight away and linked. Nothing is created without a safe price and at least one photo.`)) return;
+    setSaving(true);
+    try {
+      const r: any = await api('/shopify/listings', { method: 'POST', body: JSON.stringify({ productIds: ids }) }, true, 60_000);
+      setCreateSel({}); onChange();
+      alert(`${r.queued} listing(s) started — follow them in the "New listings" tab (usually a few minutes).` + (r.problems?.length ? `\n\nNot started:\n` + r.problems.slice(0, 15).map((x: any) => `• ${x.name}: ${x.reason}`).join('\n') : ''));
+    } catch (e: any) { alert(e?.message || 'Could not start'); }
+    finally { setSaving(false); }
+  };
   const sel: React.CSSProperties = { width: 200, padding: '7px 8px', border: `1px solid ${M.color.line}`, borderRadius: 8, maxWidth: 220 };
 
   return (
@@ -316,13 +337,22 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
         }}>✓ Link all exact matches</button>}
       </div>
 
-      {selectable.length > 0 && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', marginBottom: 8, background: nChosen ? M.color.brandBg : '#f8fafc', borderRadius: 8, position: 'sticky', top: 0, zIndex: 2 }}>
-          <span style={{ fontSize: 13 }}><b>{nChosen}</b> selected</span>
-          <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true, true)}>Select exact matches shown</button>
-          <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true)}>Select all shown ({selectable.length})</button>
-          {nChosen > 0 && <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => setChosen({})}>Clear selection</button>}
-          <button style={{ ...btn(true), marginLeft: 'auto' }} disabled={!nChosen || saving} onClick={linkSelected}>{saving ? 'Linking…' : `🔗 Link selected (${nChosen})`}</button>
+      {(selectable.length > 0 || creatable.length > 0) && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', marginBottom: 8, background: nChosen || nCreate ? M.color.brandBg : '#f8fafc', borderRadius: 8, position: 'sticky', top: 0, zIndex: 2 }}>
+          {selectable.length > 0 && <>
+            <span style={{ fontSize: 13 }}><b>{nChosen}</b> to link</span>
+            <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true, true)}>Select exact matches shown</button>
+            <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true)}>Select all shown ({selectable.length})</button>
+          </>}
+          {creatable.length > 0 && <>
+            <span style={{ fontSize: 13, marginLeft: selectable.length ? 8 : 0 }}><b>{nCreate}</b> new listings</span>
+            <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => setCreateSel(c => { const n = { ...c }; creatable.forEach(p => { n[p.productId] = true; }); return n; })}>Select all not on website ({creatable.length})</button>
+          </>}
+          {(nChosen > 0 || nCreate > 0) && <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => { setChosen({}); setCreateSel({}); }}>Clear selection</button>}
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            {nCreate > 0 && <button style={{ ...btn(true), background: M.color.good, borderColor: M.color.good }} disabled={saving} onClick={() => createListings(Object.keys(createSel))}>🆕 Create listings ({nCreate})</button>}
+            {selectable.length > 0 && <button style={btn(true)} disabled={!nChosen || saving} onClick={linkSelected}>{saving ? 'Working…' : `🔗 Link selected (${nChosen})`}</button>}
+          </span>
         </div>
       )}
       <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 8 }}>{rows.length} shown · tick a row to select its top match, or click a different match to choose it · Shopify products not linked here are never changed.</div>
@@ -336,7 +366,11 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
               const pick = chosen[p.productId];
               return (
               <tr key={p.productId} style={{ background: pick ? '#f5f9ff' : undefined }}>
-                <td style={td}>{!p.linked && p.suggestions.length > 0 && <input type="checkbox" style={tickBox} checked={!!pick} onChange={e => tick(p, e.target.checked)} />}</td>
+                <td style={td}>
+                  {!p.linked && p.suggestions.length > 0 && <input type="checkbox" style={tickBox} checked={!!pick} onChange={e => tick(p, e.target.checked)} />}
+                  {!p.linked && !p.suggestions.length && !/deleted in ERP/.test(p.model) && <input type="checkbox" style={tickBox} title="Select for a new website listing" checked={!!createSel[p.productId]}
+                    onChange={e => setCreateSel(c => { const n = { ...c }; if (e.target.checked) n[p.productId] = true; else delete n[p.productId]; return n; })} />}
+                </td>
                 <td style={td}><b>{p.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{p.brand} · {p.category ?? ''} · {p.ean}</div></td>
                 <td style={td}>{p.stock}</td>
                 <td style={td}>
@@ -356,10 +390,11 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                       <span style={{ fontSize: 11, color: g.score >= 99 ? M.color.good : M.color.warn, whiteSpace: 'nowrap' }}>{g.why}{g.status !== 'ACTIVE' ? ` · ${g.status.toLowerCase()}` : ''}</span>
                       <button style={{ ...btn(g.score >= 99), padding: '2px 8px', fontSize: 11.5, marginLeft: 'auto' }} onClick={e => { e.preventDefault(); link(p.productId, g.variantId); }}>Link</button>
                     </label>
-                  )) : <span style={{ color: M.color.faint }}>No match on the website</span>}
+                  )) : <span style={{ color: M.color.faint }}>Not on the website yet {!/deleted in ERP/.test(p.model) && <button style={{ ...btn(), padding: '2px 8px', fontSize: 11.5, marginLeft: 8, color: M.color.good, borderColor: '#86efac' }} disabled={saving} onClick={() => createListings([p.productId])}>🆕 Create listing</button>}</span>}
                   {picking === p.productId && (
                     <div style={{ marginTop: 6, padding: 8, background: '#f8fafc', borderRadius: 8 }}>
                       <input autoFocus placeholder="Search website products" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ padding: 6, width: '100%', marginBottom: 6 }} />
+                      {!pickList.length && <div style={{ fontSize: 12.5, color: M.color.muted, padding: '4px 2px' }}>No website product matches “{pickQ}”. {pickQ.toLowerCase() === p.brand.toLowerCase() ? `${p.brand} has no products on the website yet — use 🆕 Create listing.` : 'Try fewer words.'}</div>}
                       {pickList.map(v => <div key={v.variantId} style={{ display: 'flex', gap: 8, marginBottom: 3, alignItems: 'center' }}>
                         <button style={{ ...btn(), padding: '2px 8px', fontSize: 12 }} onClick={() => link(p.productId, v.variantId)}>Link</button>
                         <span style={{ fontSize: 12.5 }}>{v.name} <span style={{ color: M.color.faint }}>{v.sku}</span></span></div>)}
@@ -368,7 +403,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                 </td>
                 <td style={td}>
                   {p.linked ? <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => unlink(p.productId)}>Unlink</button>
-                    : <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(''); }}>Choose…</button>}
+                    : <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Choose…</button>}
                 </td>
               </tr>
             ); })}
@@ -504,6 +539,53 @@ function HoldsTab({ reload }: { reload: () => void }) {
               <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} onClick={() => act(h.productId, 'reject')}>Reject</button>
             </td>
           </tr>))}</tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── New listings ──────────────────────────────────────────────────────────
+interface ListingJob { id: string; name: string; brand: string; store: string; url: string; status: string; attempts: number; error: string | null; shopifyProductId: string | null; colours: number; photos: number; updatedAt: string }
+function NewListingsTab({ shop }: { shop: string | null }) {
+  const [rows, setRows] = useState<ListingJob[] | null>(null);
+  const load = () => api<ListingJob[]>('/shopify/listings').then(setRows).catch(() => undefined);
+  useEffect(() => { load(); }, []);
+  // While anything is still being made, check again every 10 seconds.
+  useEffect(() => {
+    if (!rows?.some(r => ['queued', 'scraping', 'creating'].includes(r.status))) return;
+    const t = setTimeout(load, 10_000);
+    return () => clearTimeout(t);
+  }, [rows]);
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); await load(); } catch (e: any) { alert(e?.message || 'Failed'); } };
+  if (!rows) return <div style={card}>Loading…</div>;
+  if (!rows.length) return <div style={card}>No new listings yet. In “Link products”, products that aren’t on the website have a 🆕 Create listing button (or tick several and press “Create listings”).</div>;
+  const label: Record<string, [string, string]> = {
+    queued: ['Waiting for the scraper', M.color.brand], scraping: ['Reading the store page', M.color.brand], creating: ['Creating on Shopify', M.color.brand],
+    done: ['Live on the website', M.color.good], failed: ['Not created', M.color.bad],
+  };
+  const admin = shop ? `https://admin.shopify.com/store/${shop.replace('.myshopify.com', '')}/products/` : '';
+  return (
+    <div style={card}>
+      <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 10 }}>The scraper reads each store page within a few minutes (the showroom PC within seconds when it is on). Failed ones show why — fix it (e.g. refresh the price on Market Prices) and press Try again.</div>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead><tr><th style={th}>Product</th><th style={th}>Page from</th><th style={th}>Status</th><th style={th}>Details</th><th style={th}></th></tr></thead>
+        <tbody>{rows.map(r => {
+          const [txt, color] = label[r.status] ?? [r.status, M.color.muted];
+          return (
+            <tr key={r.id}>
+              <td style={td}><b>{r.name}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{r.brand} · {r.colours} colour{r.colours === 1 ? '' : 's'}</div></td>
+              <td style={td}><a href={r.url} target="_blank" rel="noreferrer">{STORE_LABEL[r.store] ?? r.store}</a></td>
+              <td style={{ ...td, color, fontWeight: 700 }}>{txt}{r.status === 'scraping' && r.attempts > 1 ? ` (try ${r.attempts})` : ''}</td>
+              <td style={{ ...td, fontSize: 12.5, color: r.error ? M.color.bad : M.color.muted }}>{r.error || (r.photos ? `${r.photos} photos` : '')}</td>
+              <td style={td}>
+                {r.status === 'done' && r.shopifyProductId && admin && <a style={{ ...btn(), padding: '4px 9px', fontSize: 12, textDecoration: 'none' }} href={admin + r.shopifyProductId.split('/').pop()} target="_blank" rel="noreferrer">Open in Shopify</a>}
+                {(r.status === 'failed' || (r.status === 'creating' && Date.now() - new Date(r.updatedAt).getTime() > 15 * 60_000)) && <>
+                  <button style={{ ...btn(true), padding: '4px 9px', fontSize: 12, marginRight: 6 }} onClick={() => act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' }))}>Try again</button>
+                  <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => act(() => api(`/shopify/listings/${r.id}`, { method: 'DELETE' }))}>Remove</button>
+                </>}
+              </td>
+            </tr>);
+        })}</tbody>
       </table>
     </div>
   );
