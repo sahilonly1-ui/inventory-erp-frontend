@@ -125,7 +125,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
         )}
         {s.shop && !st.missingScopes.length && (st.optionalMissingScopes?.length ?? 0) > 0 && (
           <div style={{ marginTop: 10, fontSize: 13, color: M.color.warn }}>
-            Optional: add <b>{st.optionalMissingScopes!.join(', ')}</b> to the app (Dev Dashboard → new version → Release) and press “Re-install” — then Showcase pictures of new listings are stored on Shopify instead of being loaded from the store's site.
+            Optional: add <b>{st.optionalMissingScopes!.join(', ')}</b> to the app (Dev Dashboard → new version → Release) and press “Re-install” — then new listings get their Showcase pictures stored on Shopify and their Shopify category fields (Colour, OS, Network, SIM…) filled.
           </div>
         )}
         {s.shop && st.missingScopes.length > 0 && (
