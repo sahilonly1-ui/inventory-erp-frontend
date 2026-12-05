@@ -1353,6 +1353,32 @@ function Drawer({pid,brands,categories,onClose,onUpdated}:{pid:string;brands:Bra
                       ))}
                     </div>
                   </div>
+                  {/* Unit tracking — fixable after saving, e.g. a speaker saved without Sr. No. by mistake. */}
+                  {(()=>{
+                    const cur:'none'|'imei'|'srno'=p.imeiRequired?'imei':p.serialRequired?'srno':'none';
+                    const set=async(t:'none'|'imei'|'srno')=>{
+                      if(t===cur)return;
+                      await api(`/products/${pid}`,{method:'PATCH',body:JSON.stringify({imeiRequired:t==='imei',serialRequired:t==='srno'})});
+                      load();onUpdated();
+                    };
+                    const opts:[typeof cur,string,string][]=[['none','None','Quantity only'],['imei','IMEI','Phones / tablets'],['srno','Sr. No.','Speakers, laptops, watches…']];
+                    return(
+                      <div style={{background:'var(--surf-1)',border:'1px solid var(--bdr-s)',borderRadius:'var(--r-md)',padding:'10px 12px',marginBottom:12}}>
+                        <div style={{fontSize:10,fontWeight:700,color:'var(--txt-3)',textTransform:'uppercase',letterSpacing:'.05em',marginBottom:8}}>Unit tracking — what is scanned at Stock In / Stock Out</div>
+                        <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',gap:6}}>
+                          {opts.map(([k,l,d])=>(
+                            <button key={k} onClick={()=>set(k)}
+                              style={{padding:'7px 8px',minHeight:46,textAlign:'left',cursor:'pointer',borderRadius:'var(--r-md)',
+                                background:cur===k?'var(--brand)':'var(--surf-0)',color:cur===k?'#fff':'var(--txt-2)',
+                                border:`1.5px solid ${cur===k?'var(--brand)':'var(--bdr)'}`}}>
+                              <div style={{fontSize:12,fontWeight:700}}>{l}</div>
+                              <div style={{fontSize:10.5,opacity:.8,lineHeight:1.25}}>{d}</div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <div className="info-grid">
                     <FRow label="Product Name" val={p.model} field="model"/>
                     <FRow label="Brand" val={p.brand||'—'} field="brand"
