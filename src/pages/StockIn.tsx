@@ -87,7 +87,7 @@ export function StockIn(){
   const[fc,setFc]=useState<FC>('ean');
   const[busy,setBusy]=useState(false);
   const[drawer,setDrawer]=useState<string|null>(null);
-  const[df,setDf]=useState({ean:'',model:'',brand:'',cat:'',cost:'',sell:'',mrp:'',gst:'18',imei:false});
+  const[df,setDf]=useState({ean:'',model:'',brand:'',cat:'',cost:'',sell:'',mrp:'',gst:'18',imei:false,srno:false});
   // Brands / categories for the "New Product Detected" drawer — every field there is mandatory,
   // same as Product Master → Add Product.
   const[dfMeta,setDfMeta]=useState<{brands:{id:string;name:string}[];cats:{id:string;name:string;parentId?:string|null}[]}>({brands:[],cats:[]});
@@ -106,9 +106,9 @@ export function StockIn(){
     try{
       const b=dfMeta.brands.find(x=>x.name===df.brand);
       await api('/products',{method:'POST',body:JSON.stringify({ean:df.ean,model:df.model.trim(),brand:df.brand.trim(),brandId:b?.id,categoryId:df.cat,
-        costPrice:parseFloat(df.cost),sellingPrice:parseFloat(df.mrp),imeiRequired:df.imei,gstRate:parseFloat(df.gst)||18,status:'ACTIVE'})});
+        costPrice:parseFloat(df.cost),sellingPrice:parseFloat(df.mrp),imeiRequired:df.imei,serialRequired:df.srno,gstRate:parseFloat(df.gst)||18,status:'ACTIVE'})});
       eCache.delete(df.ean);setDrawer(null);
-      setDf({ean:'',model:'',brand:'',cat:'',cost:'',sell:'',mrp:'',gst:'18',imei:false});
+      setDf({ean:'',model:'',brand:'',cat:'',cost:'',sell:'',mrp:'',gst:'18',imei:false,srno:false});
       const xi=rows.findIndex(r=>r.ean===df.ean&&r.status==='not_found');if(xi>=0){upd(xi,{errMsg:'',status:'empty'});moveTo(xi,'ean');}
     }catch(e:any){setDfErr(e.message||'Failed to save');}
     finally{setDfBusy(false);}
@@ -831,10 +831,19 @@ export function StockIn(){
                   <div style={{marginBottom:12}}>{L('GST %')}<input type="number" value={df.gst} onChange={e=>f('gst',e.target.value)} style={st}/></div>
                 </>);
               })()}
-              <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',marginBottom:20}}>
-                <input type="checkbox" checked={df.imei} onChange={e=>setDf(d=>({...d,imei:e.target.checked}))} style={{width:16,height:16,accentColor:'#2563eb'}}/>
-                <span style={{fontSize:13,color:'#374151',fontWeight:500}}>Requires IMEI tracking (phones/tablets)</span>
-              </label>
+              {/* Tracking: IMEI for phones/tablets, Sr. No. for everything else that has one
+                  (speakers, laptops, watches, TVs…). One or the other — ticking one clears the other. */}
+              <div style={{border:'1px solid #e2e8f0',borderRadius:10,padding:'10px 12px',marginBottom:20,display:'grid',gap:10}}>
+                <div style={{fontSize:10,fontWeight:700,color:'#64748b',textTransform:'uppercase',letterSpacing:'.06em'}}>Unit tracking</div>
+                <label style={{display:'flex',alignItems:'flex-start',gap:8,cursor:'pointer'}}>
+                  <input type="checkbox" checked={df.imei} onChange={e=>setDf(d=>({...d,imei:e.target.checked,srno:e.target.checked?false:d.srno}))} style={{width:16,height:16,marginTop:1,accentColor:'#2563eb'}}/>
+                  <span style={{fontSize:13,color:'#374151',fontWeight:500,lineHeight:1.35}}>Requires IMEI tracking<span style={{display:'block',fontSize:11,color:'#94a3b8',fontWeight:400}}>Phones and tablets</span></span>
+                </label>
+                <label style={{display:'flex',alignItems:'flex-start',gap:8,cursor:'pointer'}}>
+                  <input type="checkbox" checked={df.srno} onChange={e=>setDf(d=>({...d,srno:e.target.checked,imei:e.target.checked?false:d.imei}))} style={{width:16,height:16,marginTop:1,accentColor:'#ea580c'}}/>
+                  <span style={{fontSize:13,color:'#374151',fontWeight:500,lineHeight:1.35}}>Requires Sr. No. tracking<span style={{display:'block',fontSize:11,color:'#94a3b8',fontWeight:400}}>Speakers, laptops, watches, TVs… — Sr. No. is asked at every Stock In / Stock Out</span></span>
+                </label>
+              </div>
               <button onClick={saveNewProduct} disabled={dfBusy} style={{width:'100%',height:42,border:'none',borderRadius:8,background:'#2563eb',color:'#fff',fontSize:14,fontWeight:700,cursor:'pointer'}}>{dfBusy?'Saving…':'Save & Continue'}</button>
             </div>
           </div>
