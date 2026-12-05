@@ -334,7 +334,13 @@ export function Imei() {
     try{
       await api(`/imei/${encodeURIComponent(imei1)}/status`,{method:'PATCH',body:JSON.stringify({status:ns})});
       // Back to IN STOCK makes a demo / open-box unit a regular (sellable) unit again.
-      setData(d=>d?{...d,items:d.items.map(i=>i.id===id?{...i,status:ns,imeiType:ns==='IN_STOCK'&&(i.imeiType==='DEMO'||i.imeiType==='OPEN_BOX')?'NIL':i.imeiType}:i)}:d);
+      // Demo keeps the unit in stock and sets its type to DEMO (a unit already at status
+      // DEMO from before is left as it was).
+      setData(d=>d?{...d,items:d.items.map(i=>{
+        if(i.id!==id)return i;
+        if(ns==='DEMO')return i.status==='DEMO'?i:{...i,status:'IN_STOCK',imeiType:'DEMO'};
+        return {...i,status:ns,imeiType:ns==='IN_STOCK'&&(i.imeiType==='DEMO'||i.imeiType==='OPEN_BOX')?'NIL':i.imeiType};
+      })}:d);
     }catch(e:any){alert(e.message);}
     finally{setUpdatingId(null);}
   };
