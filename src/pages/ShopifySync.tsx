@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
@@ -564,7 +564,10 @@ function HoldsTab({ reload }: { reload: () => void }) {
 }
 
 // ── New listings ──────────────────────────────────────────────────────────
-interface ListingJob { id: string; name: string; brand: string; store: string; url: string; status: string; attempts: number; error: string | null; shopifyProductId: string | null; colours: number; photos: number; updatedAt: string }
+interface ListingJob { id: string; name: string; brand: string; store: string; url: string; status: string; attempts: number; error: string | null; shopifyProductId: string | null; colours: number; photos: number; updatedAt: string;
+  /** Prices that need the admin's OK (below cost / above MRP) before the listing is made. */
+  approval?: { codes: string[]; items: string[] } | null }
+const APPROVAL_LABEL: Record<string, string> = { below_cost: 'below your cost price', above_mrp: 'above the MRP' };
 function NewListingsTab({ shop }: { shop: string | null }) {
   const [rows, setRows] = useState<ListingJob[] | null>(null);
   const load = () => api<ListingJob[]>('/shopify/listings').then(setRows).catch(() => undefined);
@@ -576,6 +579,26 @@ function NewListingsTab({ shop }: { shop: string | null }) {
     return () => clearTimeout(t);
   }, [rows]);
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await load(); } catch (e: any) { alert(e?.message || 'Failed'); } };
+  // A listing stopped by its price: show the warning; OK creates it with those prices, Cancel leaves it.
+  const review = (r: ListingJob) => {
+    if (!r.approval?.codes.length) return;
+    const what = r.approval.codes.map(c => APPROVAL_LABEL[c] ?? c).join(' and ');
+    const msg = `"${r.name}" — the ${STORE_LABEL[r.store] ?? r.store} price is ${what}:\n\n${r.approval.items.map(i => '• ' + i).join('\n')}\n\nCreate the listing on the website at these prices anyway?`;
+    if (!confirm(msg)) return;
+    act(async () => {
+      const res = await api<{ status: string; error?: string }>(`/shopify/listings/${r.id}/approve`, { method: 'POST', body: JSON.stringify({ codes: r.approval!.codes }) });
+      if (res?.status === 'failed') alert(`Still not created: ${res.error ?? 'see the row'}`);
+    });
+  };
+  // Ask once when such a listing shows up (the button stays for later).
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    const r = rows?.find(x => x.status === 'failed' && x.approval?.codes.length && !asked.current.has(x.id + x.updatedAt));
+    if (!r) return;
+    asked.current.add(r.id + r.updatedAt);
+    const t = setTimeout(() => review(r), 300);
+    return () => clearTimeout(t);
+  }, [rows]);
   if (!rows) return <div style={card}>Loading…</div>;
   if (!rows.length) return <div style={card}>No new listings yet. In “Link products”, products that aren’t on the website have a 🆕 Create listing button (or tick several and press “Create listings”).</div>;
   const label: Record<string, [string, string]> = {
@@ -602,6 +625,8 @@ function NewListingsTab({ shop }: { shop: string | null }) {
                 {r.status === 'done' && r.shopifyProductId && admin && <a style={{ ...btn(), padding: '4px 9px', fontSize: 12, textDecoration: 'none', marginRight: 6 }} href={admin + r.shopifyProductId.split('/').pop()} target="_blank" rel="noreferrer">Open in Shopify</a>}
                 {r.status === 'done' && <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} title="Read the store page again and update this listing (photos, variants, prices, description)"
                   onClick={() => { if (confirm(`Rebuild "${r.name}" from ${STORE_LABEL[r.store] ?? r.store}? Photos, variants, description and new-variant prices are read again; the same website product is updated.`)) act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' })); }}>⟳ Rebuild</button>}
+                {r.status === 'failed' && !!r.approval?.codes.length && <button style={{ ...btn(true), padding: '4px 9px', fontSize: 12, marginRight: 6, marginBottom: 4 }}
+                  title="See the price warning and create the listing anyway" onClick={() => review(r)}>⚠ Review &amp; create</button>}
                 {(r.status === 'failed' || (r.status === 'creating' && Date.now() - new Date(r.updatedAt).getTime() > 15 * 60_000)) && <>
                   <button style={{ ...btn(true), padding: '4px 9px', fontSize: 12, marginRight: 6 }} onClick={() => act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' }))}>Try again</button>
                   <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => act(() => api(`/shopify/listings/${r.id}`, { method: 'DELETE' }))}>Remove</button>
