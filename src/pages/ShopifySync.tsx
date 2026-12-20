@@ -822,11 +822,11 @@ function ErpPicker({ row, onClose, onPick }: { row: Mismatch; onClose: () => voi
 
 // ── History ───────────────────────────────────────────────────────────────
 // Every change the sync made on the website, newest first, with what started it.
-interface HistRow { id: string; runId: string; kind: string; productId: string | null; variantId: string | null; name: string; oldValue: string; newValue: string; status: string; reason: string | null; trigger: string | null; createdAt: string }
+interface HistRow { id: string; runId: string; kind: string; productId: string | null; variantId: string | null; name: string; oldValue: string; newValue: string; status: string; reason: string | null; trigger: string | null; createdAt: string;
+  websiteUrl?: string | null; sourceStore?: string | null; sourceUrl?: string | null }
 const TRIGGER: Record<string, string> = {
   'stock-change': 'Stock In/Out in ERP', schedule: 'Automatic check (every 3 min)', manual: 'Run now (Live)', 'mismatch-fix': 'Fix on Mismatches',
 };
-const KIND: Record<string, string> = { stock: 'Stock', price: 'Price', listing: 'Listing' };
 function HistoryTab() {
   const [rows, setRows] = useState<HistRow[] | null>(null);
   const [more, setMore] = useState(false);
@@ -860,10 +860,23 @@ function HistoryTab() {
   useEffect(() => { const t = setInterval(() => { if (!day) load(); }, 60_000); return () => clearInterval(t); }, [kind, status, qtext, day]);
   const n = (k: string, s: string) => today.filter(t => t.kind === k && t.status === s).reduce((a, t) => a + t.n, 0);
   const sel: React.CSSProperties = { padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, background: '#fff' };
+  // ↑ green when the figure went up, ↓ red when it went down; failed / held say so instead.
   const change = (r: HistRow) => {
-    if (r.kind === 'stock') return <><span style={{ color: M.color.muted }}>{r.oldValue || '—'}</span> → <b>{r.newValue}</b> units</>;
-    if (r.kind === 'price') return <><span style={{ color: M.color.muted }}>{rs(r.oldValue as any)}</span> → <b>{rs(r.newValue as any)}</b></>;
-    return <b>{r.newValue}</b>;
+    const unit = r.kind === 'stock' ? (n: number) => `${n} unit${n === 1 ? '' : 's'}` : (n: number) => rs(n);
+    if (r.kind === 'listing') return <div><MPill tone="brand">🆕 Listing</MPill> <b style={{ fontSize: 12.5 }}>{r.newValue}</b></div>;
+    const a = r.oldValue === '' || r.oldValue == null ? null : Number(r.oldValue), b = Number(r.newValue);
+    const up = a != null && b > a, down = a != null && b < a;
+    const color = r.status === 'failed' ? M.color.bad : r.status === 'held' ? M.color.warn : up ? '#16a34a' : down ? '#dc2626' : M.color.ink;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 22, lineHeight: 1, color, fontWeight: 900, width: 18, textAlign: 'center' }}>{up ? '↑' : down ? '↓' : '•'}</span>
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 800, color: M.color.muted, textTransform: 'uppercase', letterSpacing: .3 }}>{r.kind === 'stock' ? 'Stock' : 'Price'}{r.status === 'failed' ? ' · failed' : r.status === 'held' ? ' · held for approval' : ''}</div>
+          <span style={{ color: M.color.muted, textDecoration: r.status === 'applied' ? 'line-through' : 'none' }}>{a == null ? '—' : unit(a)}</span>
+          {' → '}<b style={{ color }}>{unit(b)}</b>
+          {a != null && (up || down) && <span style={{ fontSize: 11.5, color, marginLeft: 6 }}>({up ? '+' : '−'}{r.kind === 'stock' ? Math.abs(b - a) : rs(Math.abs(b - a))})</span>}
+        </div>
+      </div>);
   };
   return (
     <div>
@@ -888,14 +901,16 @@ function HistoryTab() {
       {!rows ? <div style={card}>Loading…</div> : !rows.length ? <div style={card}>No changes on the website {day ? 'on this day' : 'yet'}{kind || status || qtext ? ' for this filter' : ''}.</div> :
         <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr><th style={th}>When</th><th style={th}>What</th><th style={th}>Product</th><th style={th}>Change</th><th style={th}>Why / started by</th></tr></thead>
+            <thead><tr><th style={th}>When</th><th style={th}>Product</th><th style={th}>Change</th><th style={th}>Why / started by</th></tr></thead>
             <tbody>{rows.map(r => (
               <tr key={r.id} style={r.status === 'failed' ? { background: '#fef2f2' } : r.status === 'held' ? { background: '#fffbeb' } : undefined}>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>{new Date(r.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
-                <td style={td}><MPill tone={r.status === 'failed' ? 'bad' : r.status === 'held' ? 'warn' : r.kind === 'listing' ? 'brand' : 'good'}>{KIND[r.kind] ?? r.kind}{r.status === 'failed' ? ' · failed' : r.status === 'held' ? ' · held' : ''}</MPill></td>
-                <td style={td}><b>{r.name}</b></td>
-                <td style={{ ...td, whiteSpace: 'nowrap' }}>{change(r)}</td>
-                <td style={{ ...td, fontSize: 12.5 }}>{r.reason}{r.trigger && <div style={{ fontSize: 11.5, color: M.color.muted }}>{TRIGGER[r.trigger] ?? r.trigger}</div>}</td>
+                <td style={td}><b>{r.name}</b>
+                  {r.websiteUrl && <div style={{ fontSize: 12, marginTop: 2 }}><a href={r.websiteUrl} target="_blank" rel="noreferrer">View on website ↗</a></div>}</td>
+                <td style={td}>{change(r)}</td>
+                <td style={{ ...td, fontSize: 12.5 }}>{r.reason}
+                  {r.kind === 'price' && r.sourceStore && <div style={{ marginTop: 2 }}>Price from {r.sourceUrl ? <a href={r.sourceUrl} target="_blank" rel="noreferrer">{STORE_LABEL[r.sourceStore] ?? r.sourceStore} ↗</a> : (STORE_LABEL[r.sourceStore] ?? r.sourceStore)}</div>}
+                  {r.trigger && <div style={{ fontSize: 11.5, color: M.color.muted }}>{TRIGGER[r.trigger] ?? r.trigger}</div>}</td>
               </tr>))}</tbody>
           </table>
           {more && <div style={{ padding: 12, textAlign: 'center' }}><button style={btn()} disabled={loading} onClick={loadMore}>Load older changes</button></div>}
