@@ -152,11 +152,11 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
       <div style={card}>
         <div style={{ fontWeight: 800, marginBottom: 8 }}>Safety limits</div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
-          <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Hold a price change bigger than <input value={pct} onChange={e => setPct(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> %</label>
+          <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Hold a price drop bigger than <input value={pct} onChange={e => setPct(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> %</label>
           <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> hours</label>
           <button style={btn()} onClick={() => saveSettings({ maxChangePct: Number(pct), maxAgeHours: Number(age) })}>Save limits</button>
         </div>
-        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Always held for approval: above MRP, below cost price, website has no price yet. A missing, unclear or old store price never changes the website.</div>
+        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Always held for approval: a drop bigger than the limit, below cost price, website has no price yet. A missing, unclear or old store price never changes the website.</div>
         <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
@@ -932,17 +932,16 @@ function HistoryTab() {
   return (
     <div>
       <div style={card}>
-        <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>Every change made on the website — stock, prices and listings — newest first. Refreshes every minute.</div>
+        <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>Every change made on the website — stock, prices and listings — newest first. Prices waiting for your OK are on Price approvals, not here. Refreshes every minute.</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
           <MPill tone="good">Today: {n('stock', 'applied')} stock changes</MPill>
           <MPill tone="good">{n('price', 'applied')} price changes</MPill>
           <MPill tone="brand">{n('listing', 'applied')} listings</MPill>
-          {n('price', 'held') > 0 && <MPill tone="warn">{n('price', 'held')} prices held</MPill>}
           {(n('stock', 'failed') + n('price', 'failed')) > 0 && <MPill tone="bad">{n('stock', 'failed') + n('price', 'failed')} failed</MPill>}
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <select style={sel} value={kind} onChange={e => setKind(e.target.value)}><option value="">All changes</option><option value="stock">Stock</option><option value="price">Price</option><option value="listing">Listings</option></select>
-          <select style={sel} value={status} onChange={e => setStatus(e.target.value)}><option value="">Done, failed & held</option><option value="applied">Done</option><option value="failed">Failed</option><option value="held">Held for approval</option></select>
+          <select style={sel} value={status} onChange={e => setStatus(e.target.value)}><option value="">Done on the website</option><option value="failed">Failed (not done)</option></select>
           <input type="date" style={sel} value={day} onChange={e => setDay(e.target.value)} title="One day only" />
           {day && <button style={{ ...btn(), padding: '6px 10px', fontSize: 12 }} onClick={() => setDay('')}>All days</button>}
           <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...sel, minWidth: 220, flex: '1 1 220px' }} />
