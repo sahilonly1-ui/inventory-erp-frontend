@@ -765,6 +765,9 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
                   onClick={() => { if (confirm(`Attach "${r.model}" to website "${r.suggestion!.name}"?`)) act('Linking…', () => api(`/shopify/links/${r.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.suggestion!.variantId }) })); }}>Link</button>}
                 {(r.type === 'erp_only' || r.type === 'variant_missing') && r.productId && <button style={{ ...btn(), padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
                   onClick={() => act('Requesting listing…', () => api('/shopify/listings', { method: 'POST', body: JSON.stringify({ productIds: [r.productId] }) }))}>Create listing</button>}
+                {r.type === 'check_link' && r.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy}
+                  title="You checked it: the link is right. It won't be flagged again unless the product is linked to another website item."
+                  onClick={() => { if (confirm(`"${r.model}" ↔ website "${r.websiteVariant ? `${r.websiteVariant}` : r.websiteName}" is the right product?\n\nIt won't be flagged again (unless the link is changed).`)) act('Saving…', () => api(`/shopify/links/${r.productId}/verify`, { method: 'POST', body: JSON.stringify({ ok: true }) })); }}>✓ Link is correct</button>}
                 {(r.type === 'variant_missing' || r.type === 'check_link') && r.productId && <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12, marginLeft: 6 }} disabled={!!busy}
                   onClick={() => { if (confirm(`Remove the link of "${r.model}"?`)) act('Unlinking…', () => api(`/shopify/links/${r.productId}`, { method: 'DELETE' })); }}>Unlink</button>}
                 {(r.type === 'not_tracked' || r.type === 'not_at_location' || r.type.startsWith('price_') || (r.type === 'website_only' && !r.suggestion)) && admin(r) &&
