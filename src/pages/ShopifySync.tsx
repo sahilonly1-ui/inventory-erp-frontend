@@ -870,9 +870,10 @@ function ErpPicker({ row, onClose, onPick }: { row: Mismatch; onClose: () => voi
 // ── History ───────────────────────────────────────────────────────────────
 // Every change the sync made on the website, newest first, with what started it.
 interface HistRow { id: string; runId: string; kind: string; productId: string | null; variantId: string | null; name: string; oldValue: string; newValue: string; status: string; reason: string | null; trigger: string | null; createdAt: string;
-  websiteUrl?: string | null; sourceStore?: string | null; sourceUrl?: string | null }
+  websiteUrl?: string | null; adminUrl?: string | null; sourceStore?: string | null; sourceUrl?: string | null }
 const TRIGGER: Record<string, string> = {
   'stock-change': 'Stock In/Out in ERP', schedule: 'Automatic check (every 3 min)', manual: 'Run now (Live)', 'mismatch-fix': 'Fix on Mismatches',
+  'shopify-manual': '✋ Changed by hand on Shopify', 'shopify-order': '🛒 Website order',
 };
 function HistoryTab() {
   const [rows, setRows] = useState<HistRow[] | null>(null);
@@ -882,12 +883,14 @@ function HistoryTab() {
   const [status, setStatus] = useState('');
   const [qtext, setQtext] = useState('');
   const [day, setDay] = useState('');
+  const [who, setWho] = useState('');
   const [loading, setLoading] = useState(false);
   const params = (extra: Record<string, string> = {}) => {
     const u = new URLSearchParams({ limit: '200', ...extra });
     if (kind) u.set('kind', kind);
     if (status) u.set('status', status);
     if (qtext.trim()) u.set('q', qtext.trim());
+    if (who) u.set('who', who);
     if (day) { const from = new Date(`${day}T00:00:00+05:30`); u.set('from', from.toISOString()); u.set('to', new Date(from.getTime() + 86_400_000).toISOString()); }
     return u.toString();
   };
@@ -903,8 +906,8 @@ function HistoryTab() {
     try { const r = await api<{ rows: HistRow[]; more: boolean }>(`/shopify/history?${params({ before: last.createdAt, beforeId: last.id })}`); setRows([...rows, ...r.rows]); setMore(r.more); }
     catch (e: any) { alert(e?.message || 'Could not load'); } finally { setLoading(false); }
   };
-  useEffect(() => { const t = setTimeout(load, qtext ? 350 : 0); return () => clearTimeout(t); }, [kind, status, qtext, day]);
-  useEffect(() => { const t = setInterval(() => { if (!day) load(); }, 60_000); return () => clearInterval(t); }, [kind, status, qtext, day]);
+  useEffect(() => { const t = setTimeout(load, qtext ? 350 : 0); return () => clearTimeout(t); }, [kind, status, qtext, day, who]);
+  useEffect(() => { const t = setInterval(() => { if (!day) load(); }, 60_000); return () => clearInterval(t); }, [kind, status, qtext, day, who]);
   const n = (k: string, s: string) => today.filter(t => t.kind === k && t.status === s).reduce((a, t) => a + t.n, 0);
   const sel: React.CSSProperties = { padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, background: '#fff' };
   // ↑ green when the figure went up, ↓ red when it went down; failed / held say so instead.
@@ -942,6 +945,7 @@ function HistoryTab() {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <select style={sel} value={kind} onChange={e => setKind(e.target.value)}><option value="">All changes</option><option value="stock">Stock</option><option value="price">Price</option><option value="listing">Listings</option></select>
           <select style={sel} value={status} onChange={e => setStatus(e.target.value)}><option value="">Done on the website</option><option value="failed">Failed (not done)</option></select>
+          <select style={sel} value={who} onChange={e => setWho(e.target.value)}><option value="">Done by ERP & on Shopify</option><option value="erp">Done by the ERP</option><option value="manual">Changed by hand on Shopify</option><option value="order">Website orders</option></select>
           <input type="date" style={sel} value={day} onChange={e => setDay(e.target.value)} title="One day only" />
           {day && <button style={{ ...btn(), padding: '6px 10px', fontSize: 12 }} onClick={() => setDay('')}>All days</button>}
           <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...sel, minWidth: 220, flex: '1 1 220px' }} />
@@ -956,11 +960,13 @@ function HistoryTab() {
               <tr key={r.id} style={r.status === 'failed' ? { background: '#fef2f2' } : r.status === 'held' ? { background: '#fffbeb' } : undefined}>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>{new Date(r.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
                 <td style={td}><b>{r.name}</b>
-                  {r.websiteUrl && <div style={{ fontSize: 12, marginTop: 2 }}><a href={r.websiteUrl} target="_blank" rel="noreferrer">View on website ↗</a></div>}</td>
+                  {(r.adminUrl || r.websiteUrl) && <div style={{ fontSize: 12, marginTop: 2 }}><a href={(r.adminUrl || r.websiteUrl)!} target="_blank" rel="noreferrer">{r.adminUrl ? 'Open in Shopify ↗' : 'View on website ↗'}</a></div>}</td>
                 <td style={td}>{change(r)}</td>
                 <td style={{ ...td, fontSize: 12.5 }}>{r.reason}
                   {r.kind === 'price' && r.sourceStore && <div style={{ marginTop: 2 }}>Price from {r.sourceUrl ? <a href={r.sourceUrl} target="_blank" rel="noreferrer">{STORE_LABEL[r.sourceStore] ?? r.sourceStore} ↗</a> : (STORE_LABEL[r.sourceStore] ?? r.sourceStore)}</div>}
-                  {r.trigger && <div style={{ fontSize: 11.5, color: M.color.muted }}>{TRIGGER[r.trigger] ?? r.trigger}</div>}</td>
+                  {r.trigger && (r.trigger === 'shopify-manual' || r.trigger === 'shopify-order'
+                    ? <div style={{ marginTop: 3 }}><MPill tone={r.trigger === 'shopify-manual' ? 'warn' : 'brand'}>{TRIGGER[r.trigger]}</MPill></div>
+                    : <div style={{ fontSize: 11.5, color: M.color.muted }}>{TRIGGER[r.trigger] ?? r.trigger}</div>)}</td>
               </tr>))}</tbody>
           </table>
           {more && <div style={{ padding: 12, textAlign: 'center' }}><button style={btn()} disabled={loading} onClick={loadMore}>Load older changes</button></div>}
