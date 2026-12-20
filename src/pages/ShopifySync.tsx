@@ -156,7 +156,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
           <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> hours</label>
           <button style={btn()} onClick={() => saveSettings({ maxChangePct: Number(pct), maxAgeHours: Number(age) })}>Save limits</button>
         </div>
-        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Always held for approval: a drop bigger than the limit, below cost price, website has no price yet. A missing, unclear or old store price never changes the website.</div>
+        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Always held for approval: a drop bigger than the limit, below cost price, website has no price yet. A missing, unclear or old store price — or one from a store showing the product out of stock — never changes the website.</div>
         <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
