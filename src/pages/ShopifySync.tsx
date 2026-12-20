@@ -18,7 +18,7 @@ interface Status { settings: Settings; shops: { shop: string; scope: string; upd
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
 interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[] }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
-interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string }
+interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null }
 
 const rs = (n: number | null | undefined) => (n === null || n === undefined || n === ('' as any) ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
 const when = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -536,31 +536,69 @@ function RunTab({ st, ready, reload }: { st: Status; ready: boolean; reload: () 
 // ── Holds ─────────────────────────────────────────────────────────────────
 function HoldsTab({ reload }: { reload: () => void }) {
   const [rows, setRows] = useState<Hold[] | null>(null);
-  const load = () => api<Hold[]>('/shopify/holds').then(setRows).catch(e => alert(e?.message));
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = () => api<Hold[]>('/shopify/holds').then(r => { setRows(r); setSel(prev => new Set([...prev].filter(id => r.some(h => h.productId === id)))); }).catch(e => alert(e?.message));
   useEffect(() => { load(); }, []);
   const act = async (id: string, what: 'approve' | 'reject') => {
+    setBusy(what === 'approve' ? 'Changing the website price…' : 'Rejecting…');
     try { await api(`/shopify/holds/${id}/${what}`, { method: 'POST' }); await load(); reload(); }
-    catch (e: any) { alert(e?.message || 'Failed'); }
+    catch (e: any) { alert(e?.message || 'Failed'); } finally { setBusy(null); }
+  };
+  const bulk = async (what: 'approve' | 'reject') => {
+    const ids = [...sel];
+    const list = (rows ?? []).filter(h => sel.has(h.productId));
+    const msg = what === 'approve'
+      ? `Set the website price of ${ids.length} product(s)?\n\n${list.slice(0, 15).map(h => `• ${h.model}: ${rs(h.currentPrice)} → ${rs(h.proposedPrice)}`).join('\n')}${list.length > 15 ? `\n…and ${list.length - 15} more` : ''}`
+      : `Reject ${ids.length} price change(s)? The website keeps its current prices, and these exact prices won't be proposed again.`;
+    if (!confirm(msg)) return;
+    setBusy(what === 'approve' ? `Changing ${ids.length} website price(s)…` : `Rejecting ${ids.length}…`);
+    try {
+      const r = await api<{ done: number; failed: { productId: string; reason: string }[] }>('/shopify/holds/bulk', { method: 'POST', body: JSON.stringify({ productIds: ids, action: what }) }, true, 180_000);
+      if (r.failed.length) alert(`${r.done} done, ${r.failed.length} failed:\n${r.failed.slice(0, 10).map(f => `• ${(rows ?? []).find(h => h.productId === f.productId)?.model ?? f.productId}: ${f.reason}`).join('\n')}`);
+      setSel(new Set()); await load(); reload();
+    } catch (e: any) { alert(e?.message || 'Failed'); } finally { setBusy(null); }
   };
   if (!rows) return <div style={card}>Loading…</div>;
   if (!rows.length) return <div style={card}>No price changes waiting. Prices that break a safety rule show up here.</div>;
+  const all = rows.length > 0 && rows.every(h => sel.has(h.productId));
+  const toggle = (id: string) => setSel(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   return (
-    <div style={card}>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <thead><tr><th style={th}>Product</th><th style={th}>Website now</th><th style={th}>Store price</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}></th></tr></thead>
-        <tbody>{rows.map(h => (
-          <tr key={h.productId}>
-            <td style={td}><b>{h.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{h.brand} · {STORE_LABEL[h.store] ?? h.store}</div></td>
-            <td style={td}>{rs(h.currentPrice)}</td>
-            <td style={td}><b>{rs(h.proposedPrice)}</b></td>
-            <td style={td}>{rs(h.mrp)} / {rs(h.cost)}</td>
-            <td style={{ ...td, color: M.color.warn }}>{h.reason}</td>
-            <td style={td}>
-              <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} onClick={() => { if (confirm(`Set the website price to ${rs(h.proposedPrice)}?`)) act(h.productId, 'approve'); }}>Approve</button>
-              <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} onClick={() => act(h.productId, 'reject')}>Reject</button>
-            </td>
-          </tr>))}</tbody>
-      </table>
+    <div>
+      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 260px', fontSize: 13, color: M.color.muted }}>{rows.length} price change(s) waiting. Tick some or all, then approve or reject them together. Check the store page (link in each row) before approving big changes.</div>
+        <button style={btn()} disabled={!!busy} onClick={() => setSel(all ? new Set() : new Set(rows.map(h => h.productId)))}>{all ? 'Clear selection' : `Select all (${rows.length})`}</button>
+        <button style={btn(true)} disabled={!!busy || !sel.size} onClick={() => bulk('approve')}>Approve selected ({sel.size})</button>
+        <button style={btn(false, true)} disabled={!!busy || !sel.size} onClick={() => bulk('reject')}>Reject selected ({sel.size})</button>
+        {busy && <div style={{ width: '100%', fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
+      </div>
+      <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={{ ...th, width: 34 }}><input type="checkbox" checked={all} onChange={() => setSel(all ? new Set() : new Set(rows.map(h => h.productId)))} /></th>
+            <th style={th}>Product</th><th style={th}>Change</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}></th></tr></thead>
+          <tbody>{rows.map(h => {
+            const up = h.currentPrice != null && h.proposedPrice > h.currentPrice, down = h.currentPrice != null && h.proposedPrice < h.currentPrice;
+            const cls = up ? 'chg-up' : down ? 'chg-down' : '';
+            return (
+            <tr key={h.productId} style={sel.has(h.productId) ? { background: '#fff7ed' } : undefined}>
+              <td style={td}><input type="checkbox" checked={sel.has(h.productId)} onChange={() => toggle(h.productId)} /></td>
+              <td style={td}><b>{h.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{h.brand}</div>
+                {h.websiteUrl && <div style={{ fontSize: 12, marginTop: 2 }}><a href={h.websiteUrl} target="_blank" rel="noreferrer">View on website ↗</a></div>}</td>
+              <td style={td}><div className="dw-plain" style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+                <span className={cls} style={{ fontSize: 22, lineHeight: 1, fontWeight: 900, width: 18, textAlign: 'center' }}>{up ? '↑' : down ? '↓' : '•'}</span>
+                <div><span style={{ color: M.color.muted }}>{rs(h.currentPrice)}</span> → <b className={cls}>{rs(h.proposedPrice)}</b>
+                  {h.currentPrice != null && (up || down) && <span className={cls} style={{ fontSize: 11.5, marginLeft: 6 }}>({up ? '+' : '−'}{rs(Math.abs(h.proposedPrice - h.currentPrice))})</span>}
+                  <div style={{ fontSize: 12, marginTop: 2 }}>Price from {h.sourceUrl ? <a href={h.sourceUrl} target="_blank" rel="noreferrer">{STORE_LABEL[h.store] ?? h.store} ↗</a> : (STORE_LABEL[h.store] ?? h.store)}</div></div>
+              </div></td>
+              <td style={td}>{rs(h.mrp)} / {rs(h.cost)}</td>
+              <td style={{ ...td, color: M.color.warn }}>{h.reason}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} onClick={() => { if (confirm(`Set the website price to ${rs(h.proposedPrice)}?`)) act(h.productId, 'approve'); }}>Approve</button>
+                <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} onClick={() => act(h.productId, 'reject')}>Reject</button>
+              </td>
+            </tr>); })}</tbody>
+        </table>
+      </div>
     </div>
   );
 }
