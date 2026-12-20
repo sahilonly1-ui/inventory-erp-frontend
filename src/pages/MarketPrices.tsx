@@ -17,7 +17,9 @@ interface Offer { bank: string | null; cardType: string | null; offerType: strin
 interface Snap { status: 'ok' | 'suspect' | 'unverified' | 'not_found' | 'not_listed' | 'blocked' | 'error'; price: number | null; mrp: number | null; inStock: boolean | null; title: string | null; offers: Offer[]; effectivePrice: number | null; bestOffer: string | null; priceText: string | null; notes: string | null; method: string | null; url: string; fetchedAt: string; stockVia?: StoreKey }
 interface Link { url: string | null; lockedByUser: boolean; notListed: boolean; discoveredAt: string | null }
 interface StoreState { link: Link | null; latest: Snap | null; lastGood: Snap | null }
-interface Item { id: string; productId: string | null; name: string; brand: string | null; variant: string | null; source: 'auto' | 'manual'; active: boolean; priority: boolean; lastRefreshedAt: string | null; ean: string | null; ourPrice: number | null; specPrice: number | null; category: string | null; stock: number; colours?: number; requested: boolean; stores: Record<StoreKey, StoreState> }
+interface Item { id: string; productId: string | null; name: string; brand: string | null; variant: string | null; source: 'auto' | 'manual'; active: boolean; priority: boolean; lastRefreshedAt: string | null; ean: string | null; ourPrice: number | null; specPrice: number | null; category: string | null; stock: number; colours?: number; requested: boolean; stores: Record<StoreKey, StoreState>;
+  /** What itecharena.com shows now (lowest price of the linked colours), null when not on the website. */
+  website?: { price: number | null; maxPrice: number | null; compareAt: number | null; linked: number; inStock: boolean; active: boolean; websiteUrl: string | null; adminUrl: string | null } | null }
 interface Status { lastAgentRun: string | null; requested: number; instantRun?: boolean; localOnline?: boolean; localSeen?: string | null; notWatchedBrands?: { brand: string; products: number }[] }
 interface Drop { itemId: string; name: string; brand: string | null; store: StoreKey; was: number; now: number; drop: number; pct: number; droppedAt: string; prevAt: string; url: string | null; inStock: boolean | null; effectivePrice: number | null; bestOffer: string | null; stock: number }
 interface RunStatus { configured: boolean; error?: string; run?: { number: number; status: string; conclusion: string | null; startedAt: string; updatedAt: string; url: string } | null }
@@ -96,6 +98,8 @@ export default function MarketPrices() {
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<'all' | 'stock' | 'nostock' | 'starred' | 'custom' | 'paused'>('all');
+  // Only what is on itecharena.com — to compare the website's prices with every store.
+  const [onWebsite, setOnWebsite] = useState(false);
   const [showDrops, setShowDrops] = useState(false);
   const [drops, setDrops] = useState<Drop[] | null>(null);
   const [dropDays, setDropDays] = useState(3);
@@ -153,6 +157,7 @@ export default function MarketPrices() {
       if (filter === 'custom' && i.productId) return false;
       if (cat && (i.category ?? 'Not stocked') !== cat) return false;
       if (onlyCheap && !underpriced(i)) return false;
+      if (onWebsite && !i.website) return false;
       if (brand && (i.brand ?? '').toLowerCase() !== brand.toLowerCase()) return false;
       return !t || `${i.name} ${i.brand ?? ''} ${i.ean ?? ''} ${i.category ?? ''}`.toLowerCase().includes(t);
     })
@@ -160,7 +165,7 @@ export default function MarketPrices() {
     .sort((a, b) => (a.brand ?? '').localeCompare(b.brand ?? '')
       || (ourPriceOf(a).value ?? Infinity) - (ourPriceOf(b).value ?? Infinity)
       || a.name.localeCompare(b.name));
-  }, [items, q, filter, cat, brand, onlyCheap]);
+  }, [items, q, filter, cat, brand, onlyCheap, onWebsite]);
   // Default "Smartphone" only when that category exists.
   useEffect(() => { if (cat === 'Smartphone' && items.length && !items.some(i => i.category === 'Smartphone')) setCat(''); }, [items, cat]);
   const cheapCount = useMemo(() => items.filter(i => i.active && (!cat || (i.category ?? 'Not stocked') === cat) && underpriced(i)).length, [items, cat]);
@@ -285,6 +290,9 @@ export default function MarketPrices() {
           <option value="">All brands</option>
           {brandOptions.map(b => <option key={b} value={b}>{b}</option>)}
         </select>
+        <button onClick={() => setOnWebsite(v => !v)} title="Only products on itecharena.com — compare the website's price with every store"
+          style={{ ...btn(), height: 40, background: onWebsite ? '#15803d' : '#fff', color: onWebsite ? '#fff' : '#15803d', borderColor: '#86efac', ...(isPhone ? { gridColumn: '1 / -1' } : {}) }}>
+          🛒 On itecharena.com{onWebsite ? ' ✓' : ''} ({items.filter(i => i.website).length})</button>
         {([['all', 'All'], ['stock', 'In stock'], ['nostock', 'No stock'], ['starred', '★ Starred'], ['custom', 'Not stocked'], ['paused', 'Paused']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setFilter(k)}
             style={{ ...btn(), height: 40, background: filter === k ? M.color.ink : '#fff', color: filter === k ? '#fff' : M.color.ink, ...(isPhone ? { gridColumn: 'span 2', padding: '0 4px', fontSize: 12.5 } : {}) }}>{l}</button>
@@ -294,7 +302,7 @@ export default function MarketPrices() {
       {!loading && items.length > 0 && (
         <div style={{ fontSize: 12.5, color: M.color.muted, margin: '-4px 0 10px' }}>
           Showing {shown.length} of {items.length} products
-          {(cat || brand || q || filter !== 'all') && <button onClick={() => { setCat(''); setBrand(''); setQ(''); setFilter('all'); }}
+          {(cat || brand || q || filter !== 'all' || onWebsite) && <button onClick={() => { setCat(''); setBrand(''); setQ(''); setFilter('all'); setOnWebsite(false); }}
             style={{ marginLeft: 8, background: 'none', border: 'none', color: M.color.brand, cursor: 'pointer', fontWeight: 600 }}>Clear filters</button>}
           {checkable.length > 0 && <> · “Refresh prices” refreshes these {checkable.length}</>}
         </div>
@@ -314,10 +322,10 @@ export default function MarketPrices() {
         </div>
       ) : (
         <div style={{ background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 12, overflow: 'auto', maxHeight: 'calc(100vh / var(--fit-z, 1) - 210px)' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 1100 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 1220 }}>
             <thead>
               <tr style={{ background: '#f8fafc' }}>
-                {['Product', 'Our price', ...STORES.map(s => s.label), 'Best deal', ''].map(h => (
+                {['Product', 'Our price', 'iTechArena.com', ...STORES.map(s => s.label), 'Best deal', ''].map(h => (
                   <th key={h} style={{ position: 'sticky', top: 0, zIndex: 2, background: '#f8fafc', boxShadow: `inset 0 -1px 0 ${M.color.line}`, padding: '10px 12px', textAlign: 'left', fontSize: 11, fontWeight: 700, color: M.color.muted, textTransform: 'uppercase', letterSpacing: '.04em', borderBottom: `1px solid ${M.color.line}`, whiteSpace: 'nowrap' }}>{h}</th>
                 ))}
               </tr>
@@ -325,7 +333,7 @@ export default function MarketPrices() {
             <tbody>
               {brandGroups.map(g => [
                 <tr key={`b-${g.brand}`}>
-                  <td colSpan={STORES.length + 4} style={{ background: '#1e293b', color: '#fff', fontWeight: 800, fontSize: 14.5, padding: '9px 14px', borderTop: '6px solid #fff' }}>
+                  <td colSpan={STORES.length + 5} style={{ background: '#1e293b', color: '#fff', fontWeight: 800, fontSize: 14.5, padding: '9px 14px', borderTop: '6px solid #fff' }}>
                     {g.brand} <span style={{ fontWeight: 500, fontSize: 12, color: '#cbd5e1', marginLeft: 6 }}>{g.items.length}</span>
                   </td>
                 </tr>,
@@ -482,6 +490,7 @@ function ItemRow({ it, open, onToggle, act }: { it: Item; open: boolean; onToggl
             ? <div style={{ fontSize: 11, color: M.color.good, fontWeight: 700 }}>Stock {it.stock}</div>
             : <div style={{ fontSize: 11, color: M.color.bad, fontWeight: 700 }} title="No stock with us — check where it can be bought">No stock</div>)}
         </td>
+        <td style={{ ...td, whiteSpace: 'nowrap', background: open ? undefined : '#f7fdf9' }} onClick={e => e.stopPropagation()}><WebsiteCell it={it} low={low} /></td>
         {STORES.map(s => <td key={s.key} style={{ ...td, whiteSpace: 'nowrap' }}><PriceCell st={it.stores[s.key]} cheapest={low?.store === s.key} running={it.requested} /></td>)}
         <td style={{ ...td, whiteSpace: 'nowrap' }}>
           {low ? (
@@ -497,9 +506,36 @@ function ItemRow({ it, open, onToggle, act }: { it: Item; open: boolean; onToggl
         </td>
       </tr>
       {open && (
-        <tr><td colSpan={STORES.length + 4} style={{ padding: '4px 12px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}><Detail it={it} act={act} /></td></tr>
+        <tr><td colSpan={STORES.length + 5} style={{ padding: '4px 12px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}><Detail it={it} act={act} /></td></tr>
       )}
     </>
+  );
+}
+
+/** The price on itecharena.com now, compared with the cheapest verified store. */
+function WebsiteCell({ it, low }: { it: Item; low: ReturnType<typeof lowest> }) {
+  const w = it.website;
+  if (!w) return <span style={{ color: M.color.faint, fontSize: 12 }}>Not on website</span>;
+  const gap = w.price != null && low ? w.price - low.price : null;
+  const store = low ? STORES.find(s => s.key === low.store)?.label : '';
+  return (
+    <div style={{ lineHeight: 1.35 }}>
+      <div style={{ fontWeight: 800, fontSize: 14.5, color: w.inStock ? M.color.ink : M.color.faint }}>
+        {w.price != null ? inr(w.price) : '—'}{w.maxPrice != null && w.price != null && w.maxPrice > w.price && <span style={{ fontSize: 11, fontWeight: 600, color: M.color.muted }}>–{inr(w.maxPrice).slice(1)}</span>}
+        {!w.inStock && <span style={{ fontSize: 10.5, color: M.color.bad, fontWeight: 700 }}> OOS</span>}
+        {!w.active && <span style={{ fontSize: 10.5, color: M.color.warn, fontWeight: 700 }}> draft</span>}
+      </div>
+      {w.compareAt != null && w.price != null && w.compareAt > w.price && <div style={{ fontSize: 11, color: M.color.faint, textDecoration: 'line-through' }}>{inr(w.compareAt)}</div>}
+      {gap != null && <div className="dw-plain" style={{ fontSize: 11, fontWeight: 700 }}>
+        {Math.abs(gap) < 1 ? <span style={{ color: M.color.muted }}>same as {store}</span>
+          : gap > 0 ? <span className="chg-down">₹{Math.round(gap).toLocaleString('en-IN')} above {store}</span>
+          : <span className="chg-up">₹{Math.round(-gap).toLocaleString('en-IN')} below {store}</span>}
+      </div>}
+      <div style={{ fontSize: 10.5, display: 'flex', gap: 8 }}>
+        {w.websiteUrl && <a href={w.websiteUrl} target="_blank" rel="noreferrer" style={{ color: M.color.brand }}>Open ↗</a>}
+        {w.adminUrl && <a href={w.adminUrl} target="_blank" rel="noreferrer" style={{ color: M.color.muted }}>Shopify ↗</a>}
+      </div>
+    </div>
   );
 }
 
@@ -563,6 +599,10 @@ function ItemCard({ it, open, onToggle, act }: { it: Item; open: boolean; onTogg
           </div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
+          {it.website && <div style={{ padding: 8, borderRadius: 9, border: '1px solid #86efac', background: '#f7fdf9' }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 10.5, fontWeight: 700, color: '#15803d', marginBottom: 2 }}>iTechArena.com</div>
+            <WebsiteCell it={it} low={low} />
+          </div>}
           {STORES.map(s => (
             <div key={s.key} style={{ padding: 8, borderRadius: 9, border: `1px solid ${M.color.line}` }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, color: s.color, marginBottom: 2 }}>{s.label}</div>
