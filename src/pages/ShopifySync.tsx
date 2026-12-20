@@ -18,7 +18,7 @@ interface Status { settings: Settings; shops: { shop: string; scope: string; upd
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
 interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[] }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
-interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null }
+interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null; storeMrp?: number | null }
 
 const rs = (n: number | null | undefined) => (n === null || n === undefined || n === ('' as any) ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
 const when = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -534,6 +534,12 @@ function RunTab({ st, ready, reload }: { st: Status; ready: boolean; reload: () 
 }
 
 // ── Holds ─────────────────────────────────────────────────────────────────
+/** Same rule as the server: ERP MRP if above the price, else the store page's MRP if believable. */
+const newMrpOf = (h: Hold): { mrp: number | null; fromStore: boolean } => {
+  if (h.mrp && Math.round(h.mrp) > h.proposedPrice) return { mrp: Math.round(h.mrp), fromStore: false };
+  if (h.storeMrp && Math.round(h.storeMrp) > h.proposedPrice && h.storeMrp <= h.proposedPrice * 1.6) return { mrp: Math.round(h.storeMrp), fromStore: true };
+  return { mrp: null, fromStore: false };
+};
 function HoldsTab({ reload }: { reload: () => void }) {
   const [rows, setRows] = useState<Hold[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -549,7 +555,7 @@ function HoldsTab({ reload }: { reload: () => void }) {
     const ids = [...sel];
     const list = (rows ?? []).filter(h => sel.has(h.productId));
     const msg = what === 'approve'
-      ? `Set the website price of ${ids.length} product(s)?\n\n${list.slice(0, 15).map(h => `• ${h.model}: ${rs(h.currentPrice)} → ${rs(h.proposedPrice)}`).join('\n')}${list.length > 15 ? `\n…and ${list.length - 15} more` : ''}`
+      ? `Set the website price of ${ids.length} product(s)?\n\n${list.slice(0, 15).map(h => { const m = newMrpOf(h); return `• ${h.model}: ${rs(h.currentPrice)} → ${rs(h.proposedPrice)}${m.fromStore ? ` (MRP → ${rs(m.mrp)})` : ''}`; }).join('\n')}${list.length > 15 ? `\n…and ${list.length - 15} more` : ''}`
       : `Reject ${ids.length} price change(s)? The website keeps its current prices, and these exact prices won't be proposed again.`;
     if (!confirm(msg)) return;
     setBusy(what === 'approve' ? `Changing ${ids.length} website price(s)…` : `Rejecting ${ids.length}…`);
@@ -590,10 +596,13 @@ function HoldsTab({ reload }: { reload: () => void }) {
                   {h.currentPrice != null && (up || down) && <span className={cls} style={{ fontSize: 11.5, marginLeft: 6 }}>({up ? '+' : '−'}{rs(Math.abs(h.proposedPrice - h.currentPrice))})</span>}
                   <div style={{ fontSize: 12, marginTop: 2 }}>Price from {h.sourceUrl ? <a href={h.sourceUrl} target="_blank" rel="noreferrer">{STORE_LABEL[h.store] ?? h.store} ↗</a> : (STORE_LABEL[h.store] ?? h.store)}</div></div>
               </div></td>
-              <td style={td}>{rs(h.mrp)} / {rs(h.cost)}</td>
+              <td style={td}>{rs(h.mrp)} / {rs(h.cost)}
+                {(() => { const m = newMrpOf(h); return m.fromStore
+                  ? <div style={{ fontSize: 12, marginTop: 3 }}><b className="chg-up">New website MRP {rs(m.mrp)}</b><div style={{ color: M.color.muted }}>from {STORE_LABEL[h.store] ?? h.store}</div></div>
+                  : h.mrp && h.proposedPrice > h.mrp ? <div style={{ fontSize: 12, marginTop: 3, color: M.color.muted }}>Store MRP not found — website MRP left empty</div> : null; })()}</td>
               <td style={{ ...td, color: M.color.warn }}>{h.reason}</td>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} onClick={() => { if (confirm(`Set the website price to ${rs(h.proposedPrice)}?`)) act(h.productId, 'approve'); }}>Approve</button>
+                <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} onClick={() => { const m = newMrpOf(h); if (confirm(`Set the website price to ${rs(h.proposedPrice)}${m.fromStore ? ` and the website MRP to ${rs(m.mrp)} (from ${STORE_LABEL[h.store] ?? h.store})` : ''}?`)) act(h.productId, 'approve'); }}>Approve</button>
                 <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} onClick={() => act(h.productId, 'reject')}>Reject</button>
               </td>
             </tr>); })}</tbody>
