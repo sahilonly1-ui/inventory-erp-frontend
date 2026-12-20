@@ -9,7 +9,7 @@ import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
 //   3. a dry run has been checked, and
 //   4. the switch is set to Live.
 
-type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds' | 'new';
+type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch';
 const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
 
 interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number }
@@ -61,7 +61,7 @@ export default function ShopifySync() {
 
   const s = st?.settings;
   const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
-  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings']];
+  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches']];
 
   return (
     <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, margin: '0 auto' }}>
@@ -86,6 +86,7 @@ export default function ShopifySync() {
       {st && tab === 'run' && <RunTab st={st} ready={ready} reload={load} />}
       {st && tab === 'holds' && <HoldsTab reload={load} />}
       {st && tab === 'new' && <NewListingsTab shop={st.settings.shop} />}
+      {st && tab === 'mismatch' && <MismatchTab shop={st.settings.shop} mode={st.settings.mode} reload={load} goSetup={() => setTab('setup')} />}
     </div>
   );
 }
@@ -635,6 +636,113 @@ function NewListingsTab({ shop }: { shop: string | null }) {
             </tr>);
         })}</tbody>
       </table>
+    </div>
+  );
+}
+
+// ── Mismatches ─────────────────────────────────────────────────────────────
+// Everything where the website and the inventory disagree, in one list, with a fix next to each.
+interface Mismatch {
+  type: string; productId: string | null; model: string | null; brand: string | null; category: string | null;
+  variantId: string | null; shopifyProductId: string | null; websiteName: string | null; websiteStatus: string | null;
+  erpStock: number | null; websiteQty: number | null; openOrders: number; target: number | null;
+  websitePrice: number | null; mrp: number | null; cost: number | null; syncStock: boolean | null; detail: string;
+  suggestion: { productId?: string; model?: string; variantId?: string; name?: string; score: number; why: string } | null;
+}
+interface MismatchReport { rows: Mismatch[]; counts: Record<string, number>; mode: string; shopifyReadAt: number; checkedAt: string; lastAutoLink: { linked: number; skipped: number; at: string } | null }
+const MM: Record<string, { label: string; tone: 'bad' | 'warn' | 'muted' }> = {
+  stock: { label: 'Stock differs', tone: 'bad' },
+  website_only: { label: 'On website, not in inventory', tone: 'bad' },
+  erp_only: { label: 'In inventory, not on website', tone: 'warn' },
+  variant_missing: { label: 'Deleted on website', tone: 'bad' },
+  not_tracked: { label: 'Website not counting stock', tone: 'bad' },
+  not_at_location: { label: 'Not at sync location', tone: 'warn' },
+  check_link: { label: 'Check link', tone: 'warn' },
+  price_below_cost: { label: 'Price below cost', tone: 'bad' },
+  price_above_mrp: { label: 'Price above MRP', tone: 'warn' },
+};
+const MM_ORDER = Object.keys(MM);
+
+function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mode: string; reload: () => void; goSetup: () => void }) {
+  const [data, setData] = useState<MismatchReport | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [type, setType] = useState<string>('all');
+  const [qtext, setQtext] = useState('');
+  const load = async (fresh = false) => {
+    setBusy(fresh ? 'Reading Shopify…' : 'Checking…');
+    try { setData(await api<MismatchReport>(`/shopify/mismatches${fresh ? '?fresh=1' : ''}`, {}, true, 120_000)); }
+    catch (e: any) { alert(e?.message || 'Could not check'); }
+    finally { setBusy(null); }
+  };
+  useEffect(() => { load(); const t = setInterval(() => load(), 120_000); return () => clearInterval(t); }, []);
+  const act = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try { await fn(); await load(true); reload(); } catch (e: any) { alert(e?.message || 'Failed'); setBusy(null); }
+  };
+  const rows = useMemo(() => {
+    const t = qtext.trim().toLowerCase();
+    return (data?.rows ?? []).filter(r => (type === 'all' || r.type === type)
+      && (!t || [r.model, r.websiteName, r.brand, r.category].some(x => (x ?? '').toLowerCase().includes(t))))
+      .sort((a, b) => MM_ORDER.indexOf(a.type) - MM_ORDER.indexOf(b.type) || (a.brand ?? '').localeCompare(b.brand ?? '') || (a.model ?? a.websiteName ?? '').localeCompare(b.model ?? b.websiteName ?? ''));
+  }, [data, type, qtext]);
+  const stockIds = (data?.rows ?? []).filter(r => r.type === 'stock' && r.productId).map(r => r.productId!) ;
+  const admin = (r: Mismatch) => shop && r.shopifyProductId ? `https://${shop}/admin/products/${r.shopifyProductId.split('/').pop()}${r.variantId ? `/variants/${r.variantId.split('/').pop()}` : ''}` : null;
+  const total = data?.rows.length ?? 0;
+
+  return (
+    <div>
+      {mode !== 'live' && <div style={{ ...card, background: M.color.warnBg, borderColor: '#fcd34d' }}>
+        <b>The sync is OFF.</b> Stock differences below are not fixed on their own — fix them here one by one, or switch the sync to <b>Live</b> in Setup so the website always follows the inventory (every stock movement within ~15 s, and a full check every 3 minutes).
+        <div style={{ marginTop: 8 }}><button style={btn(true)} onClick={goSetup}>Go to Setup</button></div>
+      </div>}
+      <div style={card}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 300px', fontSize: 13, color: M.color.muted }}>
+            {data ? <>Checked {when(data.checkedAt)} · website read {when(new Date(data.shopifyReadAt).toISOString())}
+              {data.lastAutoLink && <> · last automatic linking {when(data.lastAutoLink.at)} ({data.lastAutoLink.linked} linked)</>}</> : 'Checking…'}
+            <div style={{ marginTop: 3 }}>Products already on the website are attached to the inventory automatically every hour when the match is certain (same barcode, or website SKU = ERP name). The rest show here with the most likely match.</div>
+          </div>
+          <button style={btn()} disabled={!!busy} onClick={() => act('Linking…', () => api('/shopify/links/auto', { method: 'POST' }))}>🔗 Attach exact matches now</button>
+          <button style={btn()} disabled={!!busy} onClick={() => load(true)}>⟳ Check again</button>
+          {stockIds.length > 0 && <button style={btn(true)} disabled={!!busy}
+            onClick={() => { if (confirm(`Set the website stock of ${stockIds.length} product(s) to the inventory figure now?`)) act('Fixing stock…', () => api('/shopify/mismatches/fix-stock', { method: 'POST', body: JSON.stringify({ productIds: stockIds }) }, true, 180_000)); }}>
+            Fix all stock ({stockIds.length})</button>}
+        </div>
+        {busy && <div style={{ marginTop: 8, fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
+        {data && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
+          <button style={{ ...btn(type === 'all'), padding: '5px 10px', fontSize: 12 }} onClick={() => setType('all')}>All ({total})</button>
+          {MM_ORDER.filter(k => data.counts[k]).map(k => <button key={k} style={{ ...btn(type === k), padding: '5px 10px', fontSize: 12 }} onClick={() => setType(k)}>{MM[k].label} ({data.counts[k]})</button>)}
+          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ marginLeft: 'auto', padding: '6px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, minWidth: 200 }} />
+        </div>}
+      </div>
+      {data && !total && <div style={card}>✅ Everything matches — every linked product shows the same stock on the website as in the inventory.</div>}
+      {data && total > 0 && <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={th}>Problem</th><th style={th}>Inventory (ERP)</th><th style={th}>Website (Shopify)</th><th style={th}>Stock ERP / web</th><th style={th}>Details</th><th style={th}></th></tr></thead>
+          <tbody>{rows.map((r, i) => (
+            <tr key={r.type + (r.productId ?? '') + (r.variantId ?? '') + i}>
+              <td style={td}><MPill tone={MM[r.type]?.tone ?? 'muted'}>{MM[r.type]?.label ?? r.type}</MPill></td>
+              <td style={td}>{r.model ? <><b>{r.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{[r.brand, r.category].filter(Boolean).join(' · ')}</div></> : <span style={{ color: M.color.muted }}>—</span>}</td>
+              <td style={td}>{r.websiteName ? <>{admin(r) ? <a href={admin(r)!} target="_blank" rel="noreferrer">{r.websiteName}</a> : r.websiteName}{r.websitePrice != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>{rs(r.websitePrice)}{r.websiteStatus && r.websiteStatus !== 'ACTIVE' ? ` · ${r.websiteStatus.toLowerCase()}` : ''}</div>}</> : <span style={{ color: M.color.muted }}>—</span>}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.erpStock ?? '—'} / {r.websiteQty ?? '—'}{r.target != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>should be {r.target}</div>}</td>
+              <td style={{ ...td, fontSize: 12.5 }}>{r.detail}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                {r.type === 'stock' && r.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
+                  onClick={() => act('Fixing…', () => api('/shopify/mismatches/fix-stock', { method: 'POST', body: JSON.stringify({ productIds: [r.productId] }) }))}>Fix → {r.target}</button>}
+                {r.type === 'website_only' && r.suggestion?.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} title={r.suggestion.why}
+                  onClick={() => { if (confirm(`Attach website "${r.websiteName}" to inventory product "${r.suggestion!.model}"?`)) act('Linking…', () => api(`/shopify/links/${r.suggestion!.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.variantId }) })); }}>Link to {r.suggestion.model}</button>}
+                {r.type === 'erp_only' && r.productId && r.suggestion?.variantId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} title={r.suggestion.why}
+                  onClick={() => { if (confirm(`Attach "${r.model}" to website "${r.suggestion!.name}"?`)) act('Linking…', () => api(`/shopify/links/${r.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.suggestion!.variantId }) })); }}>Link</button>}
+                {(r.type === 'erp_only' || r.type === 'variant_missing') && r.productId && <button style={{ ...btn(), padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
+                  onClick={() => act('Requesting listing…', () => api('/shopify/listings', { method: 'POST', body: JSON.stringify({ productIds: [r.productId] }) }))}>Create listing</button>}
+                {(r.type === 'variant_missing' || r.type === 'check_link') && r.productId && <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12, marginLeft: 6 }} disabled={!!busy}
+                  onClick={() => { if (confirm(`Remove the link of "${r.model}"?`)) act('Unlinking…', () => api(`/shopify/links/${r.productId}`, { method: 'DELETE' })); }}>Unlink</button>}
+                {(r.type === 'not_tracked' || r.type === 'not_at_location' || r.type.startsWith('price_') || (r.type === 'website_only' && !r.suggestion)) && admin(r) &&
+                  <a href={admin(r)!} target="_blank" rel="noreferrer" style={{ ...btn(), padding: '4px 10px', fontSize: 12, textDecoration: 'none', display: 'inline-block' }}>Open in Shopify</a>}
+              </td>
+            </tr>))}</tbody>
+        </table>
+      </div>}
     </div>
   );
 }
