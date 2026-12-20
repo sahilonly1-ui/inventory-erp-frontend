@@ -16,7 +16,7 @@ interface Settings { shop: string | null; locationId: string | null; mode: 'off'
 interface RunSummary { runId: string; dry: boolean; trigger: string; at: string; linked: number; stockChanges: number; priceChanges: number; held: number; failed: number; skipped: number; ms: number }
 interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; optionalMissingScopes?: string[]; linked: number; pendingHolds: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
-interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[];
+interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean; adminUrl?: string | null; websiteUrl?: string | null; sku?: string | null; barcode?: string | null }; suggestions: Sug[];
   /** Its best website match is already linked to another ERP product. */
   takenMatch?: { variantId: string; name: string; why: string; score: number; linkedTo: { productId: string; model: string } } | null }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
@@ -415,7 +415,12 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                 <td style={td}>
                   {p.linked ? (
                     <>
-                      <div style={{ color: p.linked.missing || p.linked.check ? M.color.bad : M.color.ink }}>🔗 {p.linked.name}</div>
+                      <div style={{ color: p.linked.missing || p.linked.check ? M.color.bad : M.color.ink }}>🔗 {p.linked.adminUrl
+                        ? <a href={p.linked.adminUrl} target="_blank" rel="noreferrer" title="Open this variant in Shopify admin" style={{ color: 'inherit' }}>{p.linked.name}</a> : p.linked.name}</div>
+                      {(p.linked.sku || p.linked.barcode) && <div style={{ fontSize: 11.5, color: M.color.muted }}>{[p.linked.sku && `SKU ${p.linked.sku}`, p.linked.barcode && `EAN ${p.linked.barcode}`].filter(Boolean).join(' · ')}</div>}
+                      {(p.linked.adminUrl || p.linked.websiteUrl) && <div style={{ fontSize: 12, marginTop: 3, display: 'flex', gap: 12 }}>
+                        {p.linked.adminUrl && <a href={p.linked.adminUrl} target="_blank" rel="noreferrer">Open in Shopify ↗</a>}
+                        {p.linked.websiteUrl && <a href={p.linked.websiteUrl} target="_blank" rel="noreferrer">View on website ↗</a>}</div>}
                       {p.linked.check && <div style={{ fontSize: 11.5, color: M.color.bad }}>⚠ colour/variant in the ERP name is not in the website name — check, unlink if wrong</div>}
                       <div style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 12 }}>
                         <label style={flagLabel}><input type="checkbox" style={tickBox} checked={p.linked.syncStock} onChange={e => flag(p.productId, { syncStock: e.target.checked })} /> stock</label>
