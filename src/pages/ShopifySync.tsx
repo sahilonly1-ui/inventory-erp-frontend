@@ -662,6 +662,13 @@ const MM: Record<string, { label: string; tone: 'bad' | 'warn' | 'muted' }> = {
   price_above_mrp: { label: 'Price above MRP', tone: 'warn' },
 };
 const MM_ORDER = Object.keys(MM);
+// Two views of "Stock differs" that cost money in different ways.
+const STOCK_VIEWS: Record<string, { label: string; test: (r: Mismatch) => boolean; hint: string }> = {
+  web_more: { label: '🔴 Website shows more than inventory', test: r => r.type === 'stock' && r.websiteQty != null && r.target != null && r.websiteQty > r.target,
+    hint: 'The website can sell units you do not have — fix these first.' },
+  web_zero: { label: '🟠 In inventory, website shows 0', test: r => r.type === 'stock' && r.websiteQty === 0 && r.target != null && r.target > 0,
+    hint: 'You have stock but the website shows it sold out — sales lost.' },
+};
 
 function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mode: string; reload: () => void; goSetup: () => void }) {
   const [data, setData] = useState<MismatchReport | null>(null);
@@ -681,11 +688,12 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
   };
   const rows = useMemo(() => {
     const t = qtext.trim().toLowerCase();
-    return (data?.rows ?? []).filter(r => (type === 'all' || r.type === type)
+    return (data?.rows ?? []).filter(r => (type === 'all' || (STOCK_VIEWS[type] ? STOCK_VIEWS[type].test(r) : r.type === type))
       && (!t || [r.model, r.websiteName, r.brand, r.category].some(x => (x ?? '').toLowerCase().includes(t))))
       .sort((a, b) => MM_ORDER.indexOf(a.type) - MM_ORDER.indexOf(b.type) || (a.brand ?? '').localeCompare(b.brand ?? '') || (a.model ?? a.websiteName ?? '').localeCompare(b.model ?? b.websiteName ?? ''));
   }, [data, type, qtext]);
-  const stockIds = (data?.rows ?? []).filter(r => r.type === 'stock' && r.productId).map(r => r.productId!) ;
+  // "Fix all" fixes what is on screen when a stock view is chosen, else every stock difference.
+  const stockIds = (STOCK_VIEWS[type] ? rows : (data?.rows ?? [])).filter(r => r.type === 'stock' && r.productId).map(r => r.productId!);
   const admin = (r: Mismatch) => shop && r.shopifyProductId ? `https://${shop}/admin/products/${r.shopifyProductId.split('/').pop()}${r.variantId ? `/variants/${r.variantId.split('/').pop()}` : ''}` : null;
   const total = data?.rows.length ?? 0;
 
@@ -711,10 +719,13 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
         {busy && <div style={{ marginTop: 8, fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
         {data && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
           <button style={{ ...btn(type === 'all'), padding: '5px 10px', fontSize: 12 }} onClick={() => setType('all')}>All ({total})</button>
+          {Object.entries(STOCK_VIEWS).map(([k, v]) => { const n = data.rows.filter(v.test).length; return n ? <button key={k} title={v.hint}
+            style={{ ...btn(type === k), padding: '5px 10px', fontSize: 12, borderColor: type === k ? undefined : (k === 'web_more' ? '#fca5a5' : '#fcd34d') }} onClick={() => setType(k)}>{v.label} ({n})</button> : null; })}
           {MM_ORDER.filter(k => data.counts[k]).map(k => <button key={k} style={{ ...btn(type === k), padding: '5px 10px', fontSize: 12 }} onClick={() => setType(k)}>{MM[k].label} ({data.counts[k]})</button>)}
           <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ marginLeft: 'auto', padding: '6px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, minWidth: 200 }} />
         </div>}
       </div>
+      {data && STOCK_VIEWS[type] && <div style={{ ...card, padding: '10px 16px', fontSize: 13 }}>{STOCK_VIEWS[type].hint}</div>}
       {data && !total && <div style={card}>✅ Everything matches — every linked product shows the same stock on the website as in the inventory.</div>}
       {data && total > 0 && <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
