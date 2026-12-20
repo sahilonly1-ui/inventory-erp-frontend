@@ -20,7 +20,7 @@ interface Cand { productId: string; model: string; brand: string; ean: string; c
   /** Its best website match is already linked to another ERP product. */
   takenMatch?: { variantId: string; name: string; why: string; score: number; linkedTo: { productId: string; model: string } } | null }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
-interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null; storeMrp?: number | null }
+interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null; storeMrp?: number | null; storeTitle?: string | null }
 
 const rs = (n: number | null | undefined) => (n === null || n === undefined || n === ('' as any) ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
 const when = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -624,7 +624,8 @@ function HoldsTab({ reload }: { reload: () => void }) {
                 <span className={cls} style={{ fontSize: 22, lineHeight: 1, fontWeight: 900, width: 18, textAlign: 'center' }}>{up ? '↑' : down ? '↓' : '•'}</span>
                 <div><span style={{ color: M.color.muted }}>{rs(h.currentPrice)}</span> → <b className={cls}>{rs(h.proposedPrice)}</b>
                   {h.currentPrice != null && (up || down) && <span className={cls} style={{ fontSize: 11.5, marginLeft: 6 }}>({up ? '+' : '−'}{rs(Math.abs(h.proposedPrice - h.currentPrice))})</span>}
-                  <div style={{ fontSize: 12, marginTop: 2 }}>Price from {h.sourceUrl ? <a href={h.sourceUrl} target="_blank" rel="noreferrer">{STORE_LABEL[h.store] ?? h.store} ↗</a> : (STORE_LABEL[h.store] ?? h.store)}</div></div>
+                  <div style={{ fontSize: 12, marginTop: 2 }}>Price from {h.sourceUrl ? <a href={h.sourceUrl} target="_blank" rel="noreferrer">{STORE_LABEL[h.store] ?? h.store} ↗</a> : (STORE_LABEL[h.store] ?? h.store)}</div>
+                  {h.storeTitle && <div style={{ fontSize: 11, color: M.color.muted, maxWidth: 300, whiteSpace: 'normal' }} title="The product name on the store page that was read">page: {h.storeTitle}</div>}</div>
               </div></td>
               <td style={td}>{rs(h.mrp)} / {rs(h.cost)}
                 {(() => { const m = newMrpOf(h); return m.fromStore
