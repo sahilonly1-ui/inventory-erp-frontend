@@ -867,12 +867,15 @@ function HistoryTab() {
     const a = r.oldValue === '' || r.oldValue == null ? null : Number(r.oldValue), b = Number(r.newValue);
     const up = a != null && b > a, down = a != null && b < a;
     // Colours come from fixed classes (index.css) so a festive look never changes them.
-    const cls = r.status === 'failed' ? 'chg-fail' : r.status === 'held' ? 'chg-held' : up ? 'chg-up' : down ? 'chg-down' : '';
+    // The arrow always shows the direction (green up, red down), also for held or failed changes;
+    // the label above says held / failed.
+    const cls = up ? 'chg-up' : down ? 'chg-down' : '';
+    const label = r.status === 'failed' ? 'chg-fail' : r.status === 'held' ? 'chg-held' : '';
     return (
       <div className="dw-plain" style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
         <span className={cls} style={{ fontSize: 22, lineHeight: 1, fontWeight: 900, width: 18, textAlign: 'center' }}>{up ? '↑' : down ? '↓' : '•'}</span>
         <div>
-          <div style={{ fontSize: 11, fontWeight: 800, color: M.color.muted, textTransform: 'uppercase', letterSpacing: .3 }}>{r.kind === 'stock' ? 'Stock' : 'Price'}{r.status === 'failed' ? ' · failed' : r.status === 'held' ? ' · held for approval' : ''}</div>
+          <div className={label} style={{ fontSize: 11, fontWeight: 800, color: M.color.muted, textTransform: 'uppercase', letterSpacing: .3 }}>{r.kind === 'stock' ? 'Stock' : 'Price'}{r.status === 'failed' ? ' · failed' : r.status === 'held' ? ' · held for approval' : ''}</div>
           <span style={{ color: M.color.muted, textDecoration: r.status === 'applied' ? 'line-through' : 'none' }}>{a == null ? '—' : unit(a)}</span>
           {' → '}<b className={cls}>{unit(b)}</b>
           {a != null && (up || down) && <span className={cls} style={{ fontSize: 11.5, marginLeft: 6 }}>({up ? '+' : '−'}{r.kind === 'stock' ? Math.abs(b - a) : rs(Math.abs(b - a))})</span>}
