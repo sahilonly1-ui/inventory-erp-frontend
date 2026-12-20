@@ -645,6 +645,7 @@ function NewListingsTab({ shop }: { shop: string | null }) {
 interface Mismatch {
   type: string; productId: string | null; model: string | null; brand: string | null; category: string | null;
   variantId: string | null; shopifyProductId: string | null; websiteName: string | null; websiteStatus: string | null;
+  websiteVariant?: string | null; websiteSku?: string | null; websiteBarcode?: string | null;
   erpStock: number | null; websiteQty: number | null; openOrders: number; target: number | null;
   websitePrice: number | null; mrp: number | null; cost: number | null; syncStock: boolean | null; detail: string;
   suggestion: { productId?: string; model?: string; variantId?: string; name?: string; score: number; why: string } | null;
@@ -748,7 +749,9 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
               <td style={td}>{r.type === 'stock' && r.productId && <input type="checkbox" checked={sel.has(r.productId)} onChange={() => toggle(r.productId!)} />}</td>
               <td style={td}><MPill tone={MM[r.type]?.tone ?? 'muted'}>{MM[r.type]?.label ?? r.type}</MPill></td>
               <td style={td}>{r.model ? <><b>{r.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{[r.brand, r.category].filter(Boolean).join(' · ')}</div></> : <span style={{ color: M.color.muted }}>—</span>}</td>
-              <td style={td}>{r.websiteName ? <>{admin(r) ? <a href={admin(r)!} target="_blank" rel="noreferrer">{r.websiteName}</a> : r.websiteName}{r.websitePrice != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>{rs(r.websitePrice)}{r.websiteStatus && r.websiteStatus !== 'ACTIVE' ? ` · ${r.websiteStatus.toLowerCase()}` : ''}</div>}</> : <span style={{ color: M.color.muted }}>—</span>}</td>
+              <td style={td}>{r.websiteName ? <>{r.websiteVariant && <div style={{ marginBottom: 3 }}><MPill tone="brand">Variant: {r.websiteVariant}</MPill></div>}
+                {admin(r) ? <a href={admin(r)!} target="_blank" rel="noreferrer">{r.websiteName}</a> : r.websiteName}
+                {(r.websiteSku || r.websiteBarcode) && <div style={{ fontSize: 11.5, color: M.color.muted, marginTop: 2 }}>{[r.websiteSku && `SKU ${r.websiteSku}`, r.websiteBarcode && `EAN ${r.websiteBarcode}`].filter(Boolean).join(' · ')}</div>}{r.websitePrice != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>{rs(r.websitePrice)}{r.websiteStatus && r.websiteStatus !== 'ACTIVE' ? ` · ${r.websiteStatus.toLowerCase()}` : ''}</div>}</> : <span style={{ color: M.color.muted }}>—</span>}</td>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.erpStock ?? '—'} / {r.websiteQty ?? '—'}{r.target != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>should be {r.target}</div>}</td>
               <td style={{ ...td, fontSize: 12.5 }}>{r.detail}</td>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>
@@ -794,7 +797,7 @@ function ErpPicker({ row, onClose, onPick }: { row: Mismatch; onClose: () => voi
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 50, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '8vh' }} onClick={onClose}>
       <div style={{ ...card, width: 'min(640px, 94vw)', maxHeight: '78vh', overflow: 'auto', marginBottom: 0 }} onClick={e => e.stopPropagation()}>
         <div style={{ fontWeight: 800, fontSize: 15 }}>Link website item to the right inventory product</div>
-        <div style={{ fontSize: 13, color: M.color.muted, margin: '4px 0 10px' }}>Website: <b style={{ color: M.color.ink }}>{row.websiteName}</b>{row.suggestion?.model && <> · suggested: {row.suggestion.model}</>}</div>
+        <div style={{ fontSize: 13, color: M.color.muted, margin: '4px 0 10px' }}>Website: <b style={{ color: M.color.ink }}>{row.websiteName}</b>{row.websiteVariant && <> · variant <b style={{ color: M.color.ink }}>{row.websiteVariant}</b></>}{row.websiteBarcode && <> · EAN {row.websiteBarcode}</>}{row.suggestion?.model && <> · suggested: {row.suggestion.model}</>}</div>
         <input autoFocus placeholder="Type product name, EAN or an IMEI…" value={text} onChange={e => setText(e.target.value)}
           style={{ width: '100%', padding: '9px 12px', border: `1px solid ${M.color.line}`, borderRadius: 9, fontSize: 14, boxSizing: 'border-box' }} />
         <div style={{ marginTop: 10 }}>
