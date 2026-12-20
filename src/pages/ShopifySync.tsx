@@ -675,6 +675,7 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
   const [busy, setBusy] = useState<string | null>(null);
   const [type, setType] = useState<string>('all');
   const [qtext, setQtext] = useState('');
+  const [picking, setPicking] = useState<Mismatch | null>(null);
   const load = async (fresh = false) => {
     setBusy(fresh ? 'Reading Shopify…' : 'Checking…');
     try { setData(await api<MismatchReport>(`/shopify/mismatches${fresh ? '?fresh=1' : ''}`, {}, true, 120_000)); }
@@ -725,6 +726,8 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
           <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ marginLeft: 'auto', padding: '6px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, minWidth: 200 }} />
         </div>}
       </div>
+      {picking && <ErpPicker row={picking} onClose={() => setPicking(null)}
+        onPick={(p) => { const r = picking; setPicking(null); act('Linking…', () => api(`/shopify/links/${p.id}`, { method: 'PUT', body: JSON.stringify({ variantId: r.variantId }) })); }} />}
       {data && STOCK_VIEWS[type] && <div style={{ ...card, padding: '10px 16px', fontSize: 13 }}>{STOCK_VIEWS[type].hint}</div>}
       {data && !total && <div style={card}>✅ Everything matches — every linked product shows the same stock on the website as in the inventory.</div>}
       {data && total > 0 && <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
@@ -742,6 +745,8 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
                   onClick={() => act('Fixing…', () => api('/shopify/mismatches/fix-stock', { method: 'POST', body: JSON.stringify({ productIds: [r.productId] }) }))}>Fix → {r.target}</button>}
                 {r.type === 'website_only' && r.suggestion?.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} title={r.suggestion.why}
                   onClick={() => { if (confirm(`Attach website "${r.websiteName}" to inventory product "${r.suggestion!.model}"?`)) act('Linking…', () => api(`/shopify/links/${r.suggestion!.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.variantId }) })); }}>Link to {r.suggestion.model}</button>}
+                {r.type === 'website_only' && r.variantId && <button style={{ ...btn(), padding: '4px 10px', fontSize: 12, marginLeft: 6 }} disabled={!!busy}
+                  title="Search the inventory by product name or EAN and link the right one" onClick={() => setPicking(r)}>{r.suggestion ? 'Wrong match? Choose…' : 'Choose product…'}</button>}
                 {r.type === 'erp_only' && r.productId && r.suggestion?.variantId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} title={r.suggestion.why}
                   onClick={() => { if (confirm(`Attach "${r.model}" to website "${r.suggestion!.name}"?`)) act('Linking…', () => api(`/shopify/links/${r.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.suggestion!.variantId }) })); }}>Link</button>}
                 {(r.type === 'erp_only' || r.type === 'variant_missing') && r.productId && <button style={{ ...btn(), padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
@@ -754,6 +759,45 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
             </tr>))}</tbody>
         </table>
       </div>}
+    </div>
+  );
+}
+
+/** Search the inventory by name, EAN or IMEI and pick the product a website item really is. */
+function ErpPicker({ row, onClose, onPick }: { row: Mismatch; onClose: () => void; onPick: (p: { id: string; model: string }) => void }) {
+  const [text, setText] = useState('');
+  const [list, setList] = useState<{ id: string; model: string; brand: string; ean: string; category?: { name: string } }[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    const t = text.trim();
+    if (t.length < 2) { setList(null); return; }
+    setLoading(true);
+    const h = setTimeout(() => {
+      api<{ data?: any[]; items?: any[] }>(`/products?search=${encodeURIComponent(t)}&page=1&limit=20`)
+        .then(r => setList((r as any).data ?? (r as any).items ?? []))
+        .catch(() => setList([])).finally(() => setLoading(false));
+    }, 300);
+    return () => clearTimeout(h);
+  }, [text]);
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 50, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '8vh' }} onClick={onClose}>
+      <div style={{ ...card, width: 'min(640px, 94vw)', maxHeight: '78vh', overflow: 'auto', marginBottom: 0 }} onClick={e => e.stopPropagation()}>
+        <div style={{ fontWeight: 800, fontSize: 15 }}>Link website item to the right inventory product</div>
+        <div style={{ fontSize: 13, color: M.color.muted, margin: '4px 0 10px' }}>Website: <b style={{ color: M.color.ink }}>{row.websiteName}</b>{row.suggestion?.model && <> · suggested: {row.suggestion.model}</>}</div>
+        <input autoFocus placeholder="Type product name, EAN or an IMEI…" value={text} onChange={e => setText(e.target.value)}
+          style={{ width: '100%', padding: '9px 12px', border: `1px solid ${M.color.line}`, borderRadius: 9, fontSize: 14, boxSizing: 'border-box' }} />
+        <div style={{ marginTop: 10 }}>
+          {loading && <div style={{ fontSize: 13, color: M.color.muted }}>Searching…</div>}
+          {!loading && list && !list.length && <div style={{ fontSize: 13, color: M.color.muted }}>No inventory product found.</div>}
+          {!loading && list?.map(p => (
+            <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px', borderBottom: `1px solid ${M.color.line}` }}>
+              <div style={{ flex: 1 }}><b>{p.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{[p.brand, p.category?.name, p.ean && `EAN ${p.ean}`].filter(Boolean).join(' · ')}</div></div>
+              <button style={{ ...btn(true), padding: '4px 12px', fontSize: 12 }}
+                onClick={() => { if (confirm(`Link website "${row.websiteName}" to inventory "${p.model}"?\n\nIf "${p.model}" is already linked to another website item, that link is replaced.`)) onPick(p); }}>Link</button>
+            </div>))}
+        </div>
+        <div style={{ textAlign: 'right', marginTop: 12 }}><button style={btn()} onClick={onClose}>Cancel</button></div>
+      </div>
     </div>
   );
 }
