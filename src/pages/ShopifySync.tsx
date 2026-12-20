@@ -676,6 +676,9 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
   const [type, setType] = useState<string>('all');
   const [qtext, setQtext] = useState('');
   const [picking, setPicking] = useState<Mismatch | null>(null);
+  // Tick stock rows to fix only some of them.
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setSel(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const load = async (fresh = false) => {
     setBusy(fresh ? 'Reading Shopify…' : 'Checking…');
     try { setData(await api<MismatchReport>(`/shopify/mismatches${fresh ? '?fresh=1' : ''}`, {}, true, 120_000)); }
@@ -695,6 +698,11 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
   }, [data, type, qtext]);
   // "Fix all" fixes what is on screen when a stock view is chosen, else every stock difference.
   const stockIds = (STOCK_VIEWS[type] ? rows : (data?.rows ?? [])).filter(r => r.type === 'stock' && r.productId).map(r => r.productId!);
+  const visibleStock = rows.filter(r => r.type === 'stock' && r.productId).map(r => r.productId!);
+  // Only ticks still on screen count (a fixed product disappears from the list).
+  const chosen = visibleStock.filter(id => sel.has(id));
+  const allTicked = visibleStock.length > 0 && chosen.length === visibleStock.length;
+  const fixIds = chosen.length ? chosen : stockIds;
   const admin = (r: Mismatch) => shop && r.shopifyProductId ? `https://${shop}/admin/products/${r.shopifyProductId.split('/').pop()}${r.variantId ? `/variants/${r.variantId.split('/').pop()}` : ''}` : null;
   const total = data?.rows.length ?? 0;
 
@@ -713,9 +721,10 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
           </div>
           <button style={btn()} disabled={!!busy} onClick={() => act('Linking…', () => api('/shopify/links/auto', { method: 'POST' }))}>🔗 Attach exact matches now</button>
           <button style={btn()} disabled={!!busy} onClick={() => load(true)}>⟳ Check again</button>
-          {stockIds.length > 0 && <button style={btn(true)} disabled={!!busy}
-            onClick={() => { if (confirm(`Set the website stock of ${stockIds.length} product(s) to the inventory figure now?`)) act('Fixing stock…', () => api('/shopify/mismatches/fix-stock', { method: 'POST', body: JSON.stringify({ productIds: stockIds }) }, true, 180_000)); }}>
-            Fix all stock ({stockIds.length})</button>}
+          {fixIds.length > 0 && <button style={btn(true)} disabled={!!busy}
+            onClick={() => { if (confirm(`Set the website stock of ${fixIds.length} product(s) to the inventory figure now?`)) act('Fixing stock…', async () => { await api('/shopify/mismatches/fix-stock', { method: 'POST', body: JSON.stringify({ productIds: fixIds }) }, true, 180_000); setSel(new Set()); }); }}>
+            {chosen.length ? `Fix selected (${chosen.length})` : `Fix all stock (${stockIds.length})`}</button>}
+          {chosen.length > 0 && <button style={btn()} disabled={!!busy} onClick={() => setSel(new Set())}>Clear selection</button>}
         </div>
         {busy && <div style={{ marginTop: 8, fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
         {data && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
@@ -732,9 +741,11 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
       {data && !total && <div style={card}>✅ Everything matches — every linked product shows the same stock on the website as in the inventory.</div>}
       {data && total > 0 && <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead><tr><th style={th}>Problem</th><th style={th}>Inventory (ERP)</th><th style={th}>Website (Shopify)</th><th style={th}>Stock ERP / web</th><th style={th}>Details</th><th style={th}></th></tr></thead>
+          <thead><tr><th style={{ ...th, width: 34 }}>{visibleStock.length > 0 && <input type="checkbox" title="Select all stock rows shown" checked={allTicked}
+            onChange={() => setSel(prev => { const n = new Set(prev); if (allTicked) visibleStock.forEach(id => n.delete(id)); else visibleStock.forEach(id => n.add(id)); return n; })} />}</th><th style={th}>Problem</th><th style={th}>Inventory (ERP)</th><th style={th}>Website (Shopify)</th><th style={th}>Stock ERP / web</th><th style={th}>Details</th><th style={th}></th></tr></thead>
           <tbody>{rows.map((r, i) => (
-            <tr key={r.type + (r.productId ?? '') + (r.variantId ?? '') + i}>
+            <tr key={r.type + (r.productId ?? '') + (r.variantId ?? '') + i} style={r.type === 'stock' && r.productId && sel.has(r.productId) ? { background: '#fff7ed' } : undefined}>
+              <td style={td}>{r.type === 'stock' && r.productId && <input type="checkbox" checked={sel.has(r.productId)} onChange={() => toggle(r.productId!)} />}</td>
               <td style={td}><MPill tone={MM[r.type]?.tone ?? 'muted'}>{MM[r.type]?.label ?? r.type}</MPill></td>
               <td style={td}>{r.model ? <><b>{r.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{[r.brand, r.category].filter(Boolean).join(' · ')}</div></> : <span style={{ color: M.color.muted }}>—</span>}</td>
               <td style={td}>{r.websiteName ? <>{admin(r) ? <a href={admin(r)!} target="_blank" rel="noreferrer">{r.websiteName}</a> : r.websiteName}{r.websitePrice != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>{rs(r.websitePrice)}{r.websiteStatus && r.websiteStatus !== 'ACTIVE' ? ` · ${r.websiteStatus.toLowerCase()}` : ''}</div>}</> : <span style={{ color: M.color.muted }}>—</span>}</td>
