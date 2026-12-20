@@ -9,7 +9,7 @@ import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
 //   3. a dry run has been checked, and
 //   4. the switch is set to Live.
 
-type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch';
+type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch' | 'history';
 const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
 
 interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number }
@@ -61,7 +61,7 @@ export default function ShopifySync() {
 
   const s = st?.settings;
   const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
-  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches']];
+  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
 
   return (
     <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, margin: '0 auto' }}>
@@ -86,6 +86,7 @@ export default function ShopifySync() {
       {st && tab === 'run' && <RunTab st={st} ready={ready} reload={load} />}
       {st && tab === 'holds' && <HoldsTab reload={load} />}
       {st && tab === 'new' && <NewListingsTab shop={st.settings.shop} />}
+      {st && tab === 'history' && <HistoryTab />}
       {st && tab === 'mismatch' && <MismatchTab shop={st.settings.shop} mode={st.settings.mode} reload={load} goSetup={() => setTab('setup')} />}
     </div>
   );
@@ -815,6 +816,90 @@ function ErpPicker({ row, onClose, onPick }: { row: Mismatch; onClose: () => voi
         </div>
         <div style={{ textAlign: 'right', marginTop: 12 }}><button style={btn()} onClick={onClose}>Cancel</button></div>
       </div>
+    </div>
+  );
+}
+
+// ── History ───────────────────────────────────────────────────────────────
+// Every change the sync made on the website, newest first, with what started it.
+interface HistRow { id: string; runId: string; kind: string; productId: string | null; variantId: string | null; name: string; oldValue: string; newValue: string; status: string; reason: string | null; trigger: string | null; createdAt: string }
+const TRIGGER: Record<string, string> = {
+  'stock-change': 'Stock In/Out in ERP', schedule: 'Automatic check (every 3 min)', manual: 'Run now (Live)', 'mismatch-fix': 'Fix on Mismatches',
+};
+const KIND: Record<string, string> = { stock: 'Stock', price: 'Price', listing: 'Listing' };
+function HistoryTab() {
+  const [rows, setRows] = useState<HistRow[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [today, setToday] = useState<{ kind: string; status: string; n: number }[]>([]);
+  const [kind, setKind] = useState('');
+  const [status, setStatus] = useState('');
+  const [qtext, setQtext] = useState('');
+  const [day, setDay] = useState('');
+  const [loading, setLoading] = useState(false);
+  const params = (extra: Record<string, string> = {}) => {
+    const u = new URLSearchParams({ limit: '200', ...extra });
+    if (kind) u.set('kind', kind);
+    if (status) u.set('status', status);
+    if (qtext.trim()) u.set('q', qtext.trim());
+    if (day) { const from = new Date(`${day}T00:00:00+05:30`); u.set('from', from.toISOString()); u.set('to', new Date(from.getTime() + 86_400_000).toISOString()); }
+    return u.toString();
+  };
+  const load = async () => {
+    setLoading(true);
+    try { const r = await api<{ rows: HistRow[]; more: boolean; today: any[] }>(`/shopify/history?${params()}`); setRows(r.rows); setMore(r.more); setToday(r.today); }
+    catch (e: any) { alert(e?.message || 'Could not load'); } finally { setLoading(false); }
+  };
+  const loadMore = async () => {
+    if (!rows?.length) return;
+    const last = rows[rows.length - 1];
+    setLoading(true);
+    try { const r = await api<{ rows: HistRow[]; more: boolean }>(`/shopify/history?${params({ before: last.createdAt, beforeId: last.id })}`); setRows([...rows, ...r.rows]); setMore(r.more); }
+    catch (e: any) { alert(e?.message || 'Could not load'); } finally { setLoading(false); }
+  };
+  useEffect(() => { const t = setTimeout(load, qtext ? 350 : 0); return () => clearTimeout(t); }, [kind, status, qtext, day]);
+  useEffect(() => { const t = setInterval(() => { if (!day) load(); }, 60_000); return () => clearInterval(t); }, [kind, status, qtext, day]);
+  const n = (k: string, s: string) => today.filter(t => t.kind === k && t.status === s).reduce((a, t) => a + t.n, 0);
+  const sel: React.CSSProperties = { padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, background: '#fff' };
+  const change = (r: HistRow) => {
+    if (r.kind === 'stock') return <><span style={{ color: M.color.muted }}>{r.oldValue || '—'}</span> → <b>{r.newValue}</b> units</>;
+    if (r.kind === 'price') return <><span style={{ color: M.color.muted }}>{rs(r.oldValue as any)}</span> → <b>{rs(r.newValue as any)}</b></>;
+    return <b>{r.newValue}</b>;
+  };
+  return (
+    <div>
+      <div style={card}>
+        <div style={{ fontSize: 13, color: M.color.muted, marginBottom: 10 }}>Every change made on the website — stock, prices and listings — newest first. Refreshes every minute.</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <MPill tone="good">Today: {n('stock', 'applied')} stock changes</MPill>
+          <MPill tone="good">{n('price', 'applied')} price changes</MPill>
+          <MPill tone="brand">{n('listing', 'applied')} listings</MPill>
+          {n('price', 'held') > 0 && <MPill tone="warn">{n('price', 'held')} prices held</MPill>}
+          {(n('stock', 'failed') + n('price', 'failed')) > 0 && <MPill tone="bad">{n('stock', 'failed') + n('price', 'failed')} failed</MPill>}
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select style={sel} value={kind} onChange={e => setKind(e.target.value)}><option value="">All changes</option><option value="stock">Stock</option><option value="price">Price</option><option value="listing">Listings</option></select>
+          <select style={sel} value={status} onChange={e => setStatus(e.target.value)}><option value="">Done, failed & held</option><option value="applied">Done</option><option value="failed">Failed</option><option value="held">Held for approval</option></select>
+          <input type="date" style={sel} value={day} onChange={e => setDay(e.target.value)} title="One day only" />
+          {day && <button style={{ ...btn(), padding: '6px 10px', fontSize: 12 }} onClick={() => setDay('')}>All days</button>}
+          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...sel, minWidth: 220, flex: '1 1 220px' }} />
+          <button style={btn()} disabled={loading} onClick={load}>⟳</button>
+        </div>
+      </div>
+      {!rows ? <div style={card}>Loading…</div> : !rows.length ? <div style={card}>No changes on the website {day ? 'on this day' : 'yet'}{kind || status || qtext ? ' for this filter' : ''}.</div> :
+        <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr><th style={th}>When</th><th style={th}>What</th><th style={th}>Product</th><th style={th}>Change</th><th style={th}>Why / started by</th></tr></thead>
+            <tbody>{rows.map(r => (
+              <tr key={r.id} style={r.status === 'failed' ? { background: '#fef2f2' } : r.status === 'held' ? { background: '#fffbeb' } : undefined}>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{new Date(r.createdAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+                <td style={td}><MPill tone={r.status === 'failed' ? 'bad' : r.status === 'held' ? 'warn' : r.kind === 'listing' ? 'brand' : 'good'}>{KIND[r.kind] ?? r.kind}{r.status === 'failed' ? ' · failed' : r.status === 'held' ? ' · held' : ''}</MPill></td>
+                <td style={td}><b>{r.name}</b></td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{change(r)}</td>
+                <td style={{ ...td, fontSize: 12.5 }}>{r.reason}{r.trigger && <div style={{ fontSize: 11.5, color: M.color.muted }}>{TRIGGER[r.trigger] ?? r.trigger}</div>}</td>
+              </tr>))}</tbody>
+          </table>
+          {more && <div style={{ padding: 12, textAlign: 'center' }}><button style={btn()} disabled={loading} onClick={loadMore}>Load older changes</button></div>}
+        </div>}
     </div>
   );
 }
