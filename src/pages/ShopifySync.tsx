@@ -16,7 +16,9 @@ interface Settings { shop: string | null; locationId: string | null; mode: 'off'
 interface RunSummary { runId: string; dry: boolean; trigger: string; at: string; linked: number; stockChanges: number; priceChanges: number; held: number; failed: number; skipped: number; ms: number }
 interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; optionalMissingScopes?: string[]; linked: number; pendingHolds: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
-interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[] }
+interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean }; suggestions: Sug[];
+  /** Its best website match is already linked to another ERP product. */
+  takenMatch?: { variantId: string; name: string; why: string; score: number; linkedTo: { productId: string; model: string } } | null }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
 interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null; storeMrp?: number | null }
 
@@ -182,7 +184,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
 }
 
 // ── Linking ───────────────────────────────────────────────────────────────
-type LinkData = { products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string }[]; shopifyReadAt?: number };
+type LinkData = { products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string; barcode?: string | null; linkedTo?: { productId: string; model: string } | null }[]; shopifyReadAt?: number };
 // Kept while the page is open, so switching tabs shows the list at once (refreshed quietly behind).
 let linkCache: LinkData | null = null;
 
@@ -280,8 +282,14 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   // Shown as linked at once; the server's answer then confirms it (or the row is put back).
   const markLinked = (pairs: { productId: string; variantId: string; name: string }[]) => setData(d => d && ({
     ...d,
-    products: d.products.map(p => { const x = pairs.find(y => y.productId === p.productId); return x ? { ...p, linked: { variantId: x.variantId, name: x.name, missing: false, check: false, syncStock: true, syncPrice: true }, suggestions: [] } : p; }),
-    variants: d.variants.filter(v => !pairs.some(x => x.variantId === v.variantId)),
+    products: d.products.map(p => {
+      const x = pairs.find(y => y.productId === p.productId);
+      if (x) return { ...p, linked: { variantId: x.variantId, name: x.name, missing: false, check: false, syncStock: true, syncPrice: true }, suggestions: [], takenMatch: null };
+      // a link moved away from this product
+      if (p.linked && pairs.some(y => y.variantId === p.linked!.variantId)) return { ...p, linked: null };
+      return p;
+    }),
+    variants: d.variants.map(v => { const x = pairs.find(y => y.variantId === v.variantId); return x ? { ...v, linkedTo: { productId: x.productId, model: d.products.find(p => p.productId === x.productId)?.model ?? '' } } : v; }),
   }));
   const nameOf = (productId: string, variantId: string) => {
     const p = data.products.find(x => x.productId === productId);
@@ -289,9 +297,14 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   };
   const link = async (productId: string, variantId: string) => {
     const before = data;
+    const holder = data.variants.find(v => v.variantId === variantId)?.linkedTo;
+    const me = data.products.find(p => p.productId === productId);
+    const move = !!holder && holder.productId !== productId;
+    if (move && !confirm(`This website item is linked to "${holder!.model}".\n\nMove the link to "${me?.model}"? "${holder!.model}" will stop syncing until it is linked again.`)) return;
+    if (!move && me?.linked && me.linked.variantId !== variantId && !confirm(`Change the link of "${me.model}"\nfrom: ${me.linked.name}\nto: ${nameOf(productId, variantId)}?`)) return;
     markLinked([{ productId, variantId, name: nameOf(productId, variantId) }]);
     setPicking(null); setChosen(c => { const n = { ...c }; delete n[productId]; return n; });
-    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId }) }); onChange(); }
+    try { await api(`/shopify/links/${productId}`, { method: 'PUT', body: JSON.stringify({ variantId, move }) }); onChange(); load(); }
     catch (e: any) { setData(before); alert(e?.message || 'Could not link'); }
   };
   const unlink = async (productId: string) => {
@@ -310,7 +323,12 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   // Website products for "Choose…": every typed word must match; opens on the product's brand.
   const pickList = (() => {
     const words = pickQ.toLowerCase().split(/\s+/).filter(Boolean);
-    return data.variants.filter(v => { const t = `${v.name} ${v.sku ?? ''} ${v.vendor ?? ''}`.toLowerCase(); return words.every(w => t.includes(w)); }).slice(0, 40);
+    // Every website item (also linked ones — they can be moved); words may match name, SKU, brand or barcode.
+    // "II" and "2" are the same model number ("Emberton II" = "Emberton 2").
+    const roman: Record<string, string> = { ii: '2', iii: '3', iv: '4', v: '5' };
+    const norm = (t: string) => t.toLowerCase().replace(/\b(ii|iii|iv|v)\b/g, m => roman[m]);
+    return data.variants.filter(v => { const t = norm(`${v.name} ${v.sku ?? ''} ${v.vendor ?? ''} ${v.barcode ?? ''}`); return words.every(w => t.includes(norm(w))); })
+      .sort((a, b) => Number(!!a.linkedTo) - Number(!!b.linkedTo)).slice(0, 60);
   })();
   // Rows with no website product at all: these can get a new listing.
   const nCreate = Object.keys(createSel).length;
@@ -411,19 +429,26 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                       <span style={{ fontSize: 11, color: g.score >= 99 ? M.color.good : M.color.warn, whiteSpace: 'nowrap' }}>{g.why}{g.status !== 'ACTIVE' ? ` · ${g.status.toLowerCase()}` : ''}</span>
                       <button style={{ ...btn(g.score >= 99), padding: '2px 8px', fontSize: 11.5, marginLeft: 'auto' }} onClick={e => { e.preventDefault(); link(p.productId, g.variantId); }}>Link</button>
                     </label>
-                  )) : <span style={{ color: M.color.faint }}>Not on the website yet {!/deleted in ERP/.test(p.model) && <button style={{ ...btn(), padding: '2px 8px', fontSize: 11.5, marginLeft: 8, color: M.color.good, borderColor: '#86efac' }} disabled={saving} onClick={() => createListings([p.productId])}>🆕 Create listing</button>}</span>}
+                  )) : p.takenMatch ? <div style={{ fontSize: 12.5 }}>
+                    <div>On the website as <b>{p.takenMatch.name}</b> <span style={{ fontSize: 11, color: M.color.muted }}>({p.takenMatch.why})</span></div>
+                    <div style={{ color: M.color.warn, marginTop: 2 }}>🔗 already linked to <b>{p.takenMatch.linkedTo.model}</b></div>
+                    <button style={{ ...btn(), padding: '2px 8px', fontSize: 11.5, marginTop: 4 }} onClick={() => link(p.productId, p.takenMatch!.variantId)}>Move link here</button>
+                  </div> : <span style={{ color: M.color.faint }}>Not on the website yet {!/deleted in ERP/.test(p.model) && <button style={{ ...btn(), padding: '2px 8px', fontSize: 11.5, marginLeft: 8, color: M.color.good, borderColor: '#86efac' }} disabled={saving} onClick={() => createListings([p.productId])}>🆕 Create listing</button>}</span>}
                   {picking === p.productId && (
                     <div style={{ marginTop: 6, padding: 8, background: '#f8fafc', borderRadius: 8 }}>
                       <input autoFocus placeholder="Search website products" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ padding: 6, width: '100%', marginBottom: 6 }} />
                       {!pickList.length && <div style={{ fontSize: 12.5, color: M.color.muted, padding: '4px 2px' }}>No website product matches “{pickQ}”. {pickQ.toLowerCase() === p.brand.toLowerCase() ? `${p.brand} has no products on the website yet — use 🆕 Create listing.` : 'Try fewer words.'}</div>}
-                      {pickList.map(v => <div key={v.variantId} style={{ display: 'flex', gap: 8, marginBottom: 3, alignItems: 'center' }}>
-                        <button style={{ ...btn(), padding: '2px 8px', fontSize: 12 }} onClick={() => link(p.productId, v.variantId)}>Link</button>
-                        <span style={{ fontSize: 12.5 }}>{v.name} <span style={{ color: M.color.faint }}>{v.sku}</span></span></div>)}
+                      {pickList.map(v => { const mine = v.linkedTo?.productId === p.productId; return <div key={v.variantId} style={{ display: 'flex', gap: 8, marginBottom: 4, alignItems: 'center' }}>
+                        <button style={{ ...btn(), padding: '2px 8px', fontSize: 12 }} disabled={mine} onClick={() => link(p.productId, v.variantId)}>{mine ? 'Linked' : v.linkedTo ? 'Move here' : 'Link'}</button>
+                        <span style={{ fontSize: 12.5 }}>{v.name} <span style={{ color: M.color.faint }}>{[v.sku, v.barcode && `EAN ${v.barcode}`].filter(Boolean).join(' · ')}</span>
+                          {v.linkedTo && !mine && <div style={{ fontSize: 11.5, color: M.color.warn }}>🔗 linked to {v.linkedTo.model}</div>}</span></div>; })}
                     </div>
                   )}
                 </td>
                 <td style={td}>
-                  {p.linked ? <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => unlink(p.productId)}>Unlink</button>
+                  {p.linked ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} title="Link this ERP product to a different website item" onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Change…</button>
+                      <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => unlink(p.productId)}>Unlink</button></div>
                     : <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Choose…</button>}
                 </td>
               </tr>
