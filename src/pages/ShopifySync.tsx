@@ -866,15 +866,16 @@ function HistoryTab() {
     if (r.kind === 'listing') return <div><MPill tone="brand">🆕 Listing</MPill> <b style={{ fontSize: 12.5 }}>{r.newValue}</b></div>;
     const a = r.oldValue === '' || r.oldValue == null ? null : Number(r.oldValue), b = Number(r.newValue);
     const up = a != null && b > a, down = a != null && b < a;
-    const color = r.status === 'failed' ? M.color.bad : r.status === 'held' ? M.color.warn : up ? '#16a34a' : down ? '#dc2626' : M.color.ink;
+    // Colours come from fixed classes (index.css) so a festive look never changes them.
+    const cls = r.status === 'failed' ? 'chg-fail' : r.status === 'held' ? 'chg-held' : up ? 'chg-up' : down ? 'chg-down' : '';
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
-        <span style={{ fontSize: 22, lineHeight: 1, color, fontWeight: 900, width: 18, textAlign: 'center' }}>{up ? '↑' : down ? '↓' : '•'}</span>
+      <div className="dw-plain" style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' }}>
+        <span className={cls} style={{ fontSize: 22, lineHeight: 1, fontWeight: 900, width: 18, textAlign: 'center' }}>{up ? '↑' : down ? '↓' : '•'}</span>
         <div>
           <div style={{ fontSize: 11, fontWeight: 800, color: M.color.muted, textTransform: 'uppercase', letterSpacing: .3 }}>{r.kind === 'stock' ? 'Stock' : 'Price'}{r.status === 'failed' ? ' · failed' : r.status === 'held' ? ' · held for approval' : ''}</div>
           <span style={{ color: M.color.muted, textDecoration: r.status === 'applied' ? 'line-through' : 'none' }}>{a == null ? '—' : unit(a)}</span>
-          {' → '}<b style={{ color }}>{unit(b)}</b>
-          {a != null && (up || down) && <span style={{ fontSize: 11.5, color, marginLeft: 6 }}>({up ? '+' : '−'}{r.kind === 'stock' ? Math.abs(b - a) : rs(Math.abs(b - a))})</span>}
+          {' → '}<b className={cls}>{unit(b)}</b>
+          {a != null && (up || down) && <span className={cls} style={{ fontSize: 11.5, marginLeft: 6 }}>({up ? '+' : '−'}{r.kind === 'stock' ? Math.abs(b - a) : rs(Math.abs(b - a))})</span>}
         </div>
       </div>);
   };
