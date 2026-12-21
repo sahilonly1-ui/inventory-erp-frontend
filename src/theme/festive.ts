@@ -2,7 +2,8 @@
  * Festive look. Purely visual: classes on <html> switch the colours and add
  * decorations; nothing about how the ERP works changes.
  *
- * Mode (each person chooses in the sidebar, saved in this browser):
+ * Mode (chosen in the sidebar; one shared setting kept by the backend, so the website
+ * and the Android app show the same look — this browser keeps a copy for a fast start):
  *   'auto'  — day by day from Drik Panchang's festival list (read by the backend):
  *             the most popular event of the day sets the look; plain look on quiet days.
  *             Until that list has loaded, the built-in calendar (festivals.ts) is used.
@@ -108,6 +109,24 @@ export function setMode(m: Mode) {
   preview = null;
   try { localStorage.setItem(KEY, m); } catch { /* storage blocked */ }
   applyTheme(m);
+  // Shared with every other screen (website ↔ app).
+  void import('../api/client').then(({ api }) => api('/festive/look', { method: 'PUT', body: JSON.stringify({ mode: m }) })).catch(() => {});
+}
+
+/** Picks up the look chosen on another screen (the website or the app). */
+export async function loadLook() {
+  if (preview) return;
+  try {
+    const res = await fetch(`${API}/festive/look`, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) return;
+    const m = String((await res.json())?.data?.mode || '');
+    if (!m || !(m === 'auto' || m === 'off' || FESTIVALS[m])) return;
+    let cur = ''; try { cur = localStorage.getItem(KEY) || 'auto'; } catch { /* blocked */ }
+    if (m !== cur) {
+      try { localStorage.setItem(KEY, m); } catch { /* blocked */ }
+      applyTheme(m);
+    }
+  } catch { /* offline — keep the local copy */ }
 }
 
 // The ERP stays open for days: re-check every half hour (and when the tab comes back),
@@ -115,11 +134,15 @@ export function setMode(m: Mode) {
 let lastDay = today();
 export function watchCalendar() {
   void loadCalendar();
+  void loadLook();
   const check = () => {
     const d = today();
     if (d !== lastDay) { lastDay = d; applyTheme(); }
     void loadCalendar();
+    void loadLook();
   };
   window.setInterval(check, 30 * 60_000);
+  // A look changed on another screen shows here within a minute (and at once on return).
+  window.setInterval(() => { if (!document.hidden) void loadLook(); }, 60_000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
 }

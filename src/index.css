@@ -702,3 +702,25 @@ html .chg-up, html.festive .chg-up { color: #16a34a !important; }
 html .chg-down, html.festive .chg-down { color: #dc2626 !important; }
 html .chg-fail, html.festive .chg-fail { color: #dc2626 !important; }
 html .chg-held, html.festive .chg-held { color: #b45309 !important; }
+
+/* Market Prices phone tiles: every tile shrinks to its column and long text wraps. */
+.mp-tiles > *{min-width:0;overflow-wrap:anywhere}
+
+/* ── Phone: tables marked m-cards become one card per row (Shopify Sync and others).
+   Labels come from the header (src/mobile/cardTables.ts). */
+@media (max-width: 899px){
+  table.m-cards{display:block !important;white-space:normal !important;overflow:visible !important;border:0;width:100% !important}
+  table.m-cards thead{display:none}
+  table.m-cards tbody{display:grid;gap:10px}
+  table.m-cards tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px;align-items:start;background:#fff;border:1px solid #e6e9ef;border-radius:14px;padding:10px 12px;box-shadow:0 1px 2px rgba(16,24,40,.05);min-width:0}
+  table.m-cards td{display:block;border:0 !important;padding:4px 0 !important;width:auto !important;max-width:none !important;min-width:0 !important;text-align:left !important;white-space:normal !important;overflow-wrap:anywhere}
+  table.m-cards td[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;font-size:10px;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px}
+  table.m-cards td:empty{display:none}
+  table.m-cards td{grid-column:1 / -1}
+  table.m-cards td[data-short]{grid-column:auto}
+  table.m-cards input[type=checkbox]{width:20px !important;height:20px !important;min-width:20px;margin:0 !important;flex:none}
+  table.m-cards button{white-space:nowrap}
+  div:has(> table.m-cards){max-height:none !important;overflow:visible !important;border:0 !important;background:transparent !important}
+  /* Fixed-width inputs never push past the screen edge. */
+  .m-main input:not([type=checkbox]):not([type=radio]), .m-main select, .m-main textarea{max-width:100%}
+}

@@ -8,6 +8,7 @@ import { useIsPhone } from '../mobile/ui';
 import { FitToScreen } from './FitToScreen';
 import { biometricEnabled, disableBiometric } from '../native/biometric';
 import { isNative } from '../native/scanner';
+import { watchCardTables } from '../mobile/cardTables';
 
 type Group = 'Operations' | 'Inventory' | 'Masters' | 'Analytics' | 'System';
 type NavItem = { to: string; label: string; short?: string; svg: string; perm?: string; primary?: boolean; group: Group };
@@ -142,6 +143,9 @@ export function Layout({ children }: { children: ReactNode }) {
     setDrawer(false);
     if (!document.querySelector('[data-sheet-open]')) document.body.style.overflow = '';
   }, [loc.pathname]);
+  // Phone: tables marked m-cards read as cards with a label on each cell.
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => { if (isPhone && mainRef.current) return watchCardTables(mainRef.current); }, [isPhone]);
   // Esc closes it too, and the page underneath must not scroll while it is open.
   useEffect(() => {
     if (!drawer) return;
@@ -171,7 +175,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <OfflineBanner />
         <FestiveAmbient />
         <SaveChip />
-        <main className="m-main"
+        <main className="m-main" ref={mainRef}
           onTouchStart={e => { const t = e.touches[0]; edgeRef.current = t.clientX < 20 ? { x: t.clientX, y: t.clientY } : null; }}
           onTouchMove={e => {
             const st = edgeRef.current; if (!st) return;

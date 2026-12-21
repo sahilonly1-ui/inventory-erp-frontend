@@ -42,7 +42,7 @@ jobs:
         run: npm ci
 
       - name: Build web bundle
-        run: npx vite build
+        run: npx vite build && node scripts/ota-bundle.mjs
         env:
           # Baked into the APK so the app talks to the live backend.
           VITE_API_URL: https://inventory-erp-backend-iplr.onrender.com/api/v1

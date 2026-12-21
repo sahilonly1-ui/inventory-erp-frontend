@@ -4,3 +4,28 @@
 
 [build.environment]
   VITE_API_URL = "https://inventory-erp-backend-iplr.onrender.com/api/v1"
+
+# The page itself is always re-checked, so a new deploy shows on the next open.
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+# File names carry a content hash, so they never change and can be kept.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Android app live updates (scripts/ota-bundle.mjs). The app reads the manifest
+# from its own origin, so it needs CORS.
+[[headers]]
+  for = "/ota/*"
+  [headers.values]
+    Access-Control-Allow-Origin = "*"
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/build-id.json"
+  [headers.values]
+    Cache-Control = "no-cache"

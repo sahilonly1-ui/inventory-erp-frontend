@@ -397,7 +397,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
       )}
       <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 8 }}>{rows.length} shown · tick a row to select its top match, or click a different match to choose it · Shopify products not linked here are never changed.</div>
       <div style={{ maxHeight: '65vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr>
             <th style={{ ...th, width: 34 }}> <input type="checkbox" style={tickBox} title="Select all shown" checked={allTicked} disabled={!actionable} onChange={e => tickAll(e.target.checked)} /></th>
             <th style={th}>ERP product</th><th style={th}>Stock</th><th style={th}>Website product</th><th style={th}></th></tr></thead>
@@ -545,7 +545,7 @@ function RunTab({ st, ready, reload }: { st: Status; ready: boolean; reload: () 
         </div>
         {!rows ? 'Loading…' : !shown.length ? <span style={{ color: M.color.muted }}>Nothing to change — website already matches.</span> : (
           <div style={{ maxHeight: '60vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr><th style={th}>Product</th><th style={th}>What</th><th style={th}>Website now</th><th style={th}>New</th><th style={th}>Status</th><th style={th}>Why</th></tr></thead>
               <tbody>{shown.map(r => (
                 <tr key={r.id}>
@@ -623,7 +623,7 @@ function HoldsTab({ reload }: { reload: () => void }) {
         {busy && <div style={{ width: '100%', fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
       </div>
       <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr><th style={{ ...th, width: 34 }}><input type="checkbox" checked={all} onChange={() => setSel(all ? new Set() : new Set(rows.map(h => h.productId)))} /></th>
             <th style={th}>Product</th><th style={th}>Change</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}>When</th><th style={th}></th></tr></thead>
           <tbody>{rows.map(h => {
@@ -715,7 +715,7 @@ function NewListingsTab({ shop }: { shop: string | null }) {
   return (
     <div style={card}>
       <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 10 }}>The scraper reads each store page within a few minutes (the showroom PC within seconds when it is on). Failed ones show why — fix it (e.g. refresh the price on Market Prices) and press Try again.</div>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead><tr><th style={th}>Product</th><th style={th}>Page from</th><th style={th}>Status</th><th style={th}>Details</th><th style={th}></th></tr></thead>
         <tbody>{rows.map(r => {
           const [txt, color] = label[r.status] ?? [r.status, M.color.muted];
@@ -846,7 +846,7 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
       {data && STOCK_VIEWS[type] && <div style={{ ...card, padding: '10px 16px', fontSize: 13 }}>{STOCK_VIEWS[type].hint}</div>}
       {data && !total && <div style={card}>✅ Everything matches — every linked product shows the same stock on the website as in the inventory.</div>}
       {data && total > 0 && <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr><th style={{ ...th, width: 34 }}>{visibleStock.length > 0 && <input type="checkbox" title="Select all stock rows shown" checked={allTicked}
             onChange={() => setSel(prev => { const n = new Set(prev); if (allTicked) visibleStock.forEach(id => n.delete(id)); else visibleStock.forEach(id => n.add(id)); return n; })} />}</th><th style={th}>Problem</th><th style={th}>Inventory (ERP)</th><th style={th}>Website (Shopify)</th><th style={th}>Stock ERP / web</th><th style={th}>Details</th><th style={th}></th></tr></thead>
           <tbody>{rows.map((r, i) => (
@@ -1012,7 +1012,7 @@ function HistoryTab() {
       </div>
       {!rows ? <div style={card}>Loading…</div> : !rows.length ? <div style={card}>No changes on the website {day ? 'on this day' : 'yet'}{kind || status || qtext ? ' for this filter' : ''}.</div> :
         <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><th style={th}>When</th><th style={th}>Product</th><th style={th}>Change</th><th style={th}>Why / started by</th></tr></thead>
             <tbody>{rows.map(r => (
               <tr key={r.id} style={r.status === 'failed' ? { background: '#fef2f2' } : r.status === 'held' ? { background: '#fffbeb' } : undefined}>

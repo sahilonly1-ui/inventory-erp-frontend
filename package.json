@@ -1,11 +1,11 @@
 {
   "name": "inventory-erp-frontend",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node scripts/ota-bundle.mjs",
     "preview": "vite preview",
     "cap:sync": "vite build && npx cap sync android",
     "cap:open": "npx cap open android",
@@ -24,6 +24,7 @@
     "@capacitor/splash-screen": "^6.0.4",
     "@capacitor/status-bar": "^6.0.3",
     "@capgo/capacitor-native-biometric": "^6.0.4",
+    "@capgo/capacitor-updater": "6.54.14",
     "html2canvas": "^1.4.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -36,6 +37,7 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "fflate": "0.8.2",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

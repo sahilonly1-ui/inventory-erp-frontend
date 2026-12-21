@@ -7,6 +7,7 @@ import './theme/festive.css';
 import { applyTheme, watchCalendar } from './theme/festive';
 import { initNativeChrome } from './native/scanner';
 import { initNetworkWatch } from './native/offline';
+import { initLiveUpdate } from './native/liveUpdate';
 
 // Festive look by the festival calendar (Diwali, Holi, Gurpurab…) — visual only;
 // each person can switch it in the sidebar.
@@ -17,6 +18,8 @@ watchCalendar();
 void initNativeChrome();
 // Watches connectivity and flushes anything queued the moment signal returns.
 void initNetworkWatch();
+// APK only: picks up each web deploy by itself (no new APK needed).
+void initLiveUpdate();
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

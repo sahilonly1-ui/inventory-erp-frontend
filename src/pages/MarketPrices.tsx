@@ -598,7 +598,9 @@ function ItemCard({ it, open, onToggle, act }: { it: Item; open: boolean; onTogg
             <div style={{ fontWeight: 800, color: M.color.good }}>{low ? inr(low.eff) : '—'}</div>
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10 }}>
+        {/* minmax(0,1fr): long offer text wraps inside its tile instead of widening the
+            column (plain 1fr grew the card past the right edge of the phone). */}
+        <div className="mp-tiles" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 8, marginTop: 10 }}>
           {it.website && <div style={{ padding: 8, borderRadius: 9, border: '1px solid #86efac', background: '#f7fdf9' }} onClick={e => e.stopPropagation()}>
             <div style={{ fontSize: 10.5, fontWeight: 700, color: '#15803d', marginBottom: 2 }}>iTechArena.com</div>
             <WebsiteCell it={it} low={low} />
