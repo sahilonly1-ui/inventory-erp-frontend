@@ -23,6 +23,7 @@ jobs:
         run: npm run build
         env:
           VITE_API_URL: https://inventory-erp-backend-iplr.onrender.com/api/v1
+          OTA_ZIP: '1'     # also publish the build as a live update for the Android app
 
       - name: Deploy to Netlify
         uses: nwtgck/actions-netlify@v3.0
@@ -30,6 +31,7 @@ jobs:
           publish-dir: './dist'
           production-branch: main
           production-deploy: true
+          netlify-config-path: ./netlify.toml
           deploy-message: "Deploy from GitHub Actions - ${{ github.sha }}"
           enable-pull-request-comment: false
           enable-commit-comment: false
