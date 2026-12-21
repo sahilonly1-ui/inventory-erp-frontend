@@ -146,9 +146,9 @@ jobs:
       # Android 15 (SDK 35). Only the compile SDK moves; targetSdk stays as it is.
       - name: Compile against SDK 35
         run: |
-          sed -i -E "s/compileSdkVersion = [0-9]+/compileSdkVersion = 35/" android/variables.gradle
+          sed -i -E "s/compileSdkVersion = [0-9]+/compileSdkVersion = 35/; s/minSdkVersion = 22$/minSdkVersion = 23/" android/variables.gradle
           grep -q suppressUnsupportedCompileSdk android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=35" >> android/gradle.properties
-          grep -E "compileSdk|targetSdk" android/variables.gradle
+          grep -E "compileSdk|targetSdk|minSdk" android/variables.gradle
           ls "$ANDROID_HOME/platforms"
 
       - name: Build release APK
