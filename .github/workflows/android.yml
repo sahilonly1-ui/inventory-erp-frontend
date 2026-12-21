@@ -142,6 +142,15 @@ jobs:
       - name: Grant execute permission to Gradle
         run: chmod +x android/gradlew
 
+      # The live-update plugin needs androidx.work 2.10, which compiles against
+      # Android 15 (SDK 35). Only the compile SDK moves; targetSdk stays as it is.
+      - name: Compile against SDK 35
+        run: |
+          sed -i -E "s/compileSdkVersion = [0-9]+/compileSdkVersion = 35/" android/variables.gradle
+          grep -q suppressUnsupportedCompileSdk android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=35" >> android/gradle.properties
+          grep -E "compileSdk|targetSdk" android/variables.gradle
+          ls "$ANDROID_HOME/platforms"
+
       - name: Build release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon
