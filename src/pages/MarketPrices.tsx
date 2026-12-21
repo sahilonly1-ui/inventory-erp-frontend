@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
@@ -22,7 +22,6 @@ interface Item { id: string; productId: string | null; name: string; brand: stri
   /** What itecharena.com shows now (lowest price of the linked colours), null when not on the website. */
   website?: { price: number | null; maxPrice: number | null; compareAt: number | null; linked: number; inStock: boolean; active: boolean; websiteUrl: string | null; adminUrl: string | null } | null }
 interface Status { lastAgentRun: string | null; requested: number; instantRun?: boolean; localOnline?: boolean; localSeen?: string | null; notWatchedBrands?: { brand: string; products: number }[] }
-interface Drop { itemId: string; name: string; brand: string | null; store: StoreKey; was: number; now: number; drop: number; pct: number; droppedAt: string; prevAt: string; url: string | null; inStock: boolean | null; effectivePrice: number | null; bestOffer: string | null; stock: number }
 interface RunStatus { configured: boolean; error?: string; run?: { number: number; status: string; conclusion: string | null; startedAt: string; updatedAt: string; url: string } | null }
 interface Settings { autoSyncInStock: boolean; autoSyncCategories: string[]; autoSyncBrands: string[]; includeOutOfStock: boolean; recentDays?: number; options?: { brands: string[]; categories: string[] }; defaultIntervalMins: number; priorityIntervalMins: number; stores: StoreKey[]; batchSize: number }
 
@@ -101,15 +100,8 @@ export default function MarketPrices() {
   const [filter, setFilter] = useState<'all' | 'stock' | 'nostock' | 'starred' | 'custom' | 'paused'>('all');
   // Only what is on itecharena.com — to compare the website's prices with every store.
   const [onWebsite, setOnWebsite] = useState(false);
-  // Price drops live on their own page (Analytics → Price Drops); the button shows how many in the last 7 days.
-  const navigate = useNavigate();
+  // Price drops live on their own page: Analytics → Price Drops.
   const [params, setParams] = useSearchParams();
-  const [drops, setDrops] = useState<Drop[] | null>(null);
-  useEffect(() => {
-    if (!isAdmin) return;
-    // Out-of-stock listings can't be bought, so they are no deal.
-    api<Drop[]>(`/price-watch/drops?days=7`).then(d => setDrops(d.filter(x => x.inStock !== false))).catch(() => setDrops([]));
-  }, [isAdmin, status?.lastAgentRun]);
   const [cat, setCat] = useState('Smartphone');
   const [onlyCheap, setOnlyCheap] = useState(false);
   const [brand, setBrand] = useState('');
@@ -238,10 +230,6 @@ export default function MarketPrices() {
         </div>
         <div style={isPhone ? { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 8, width: '100%' } : { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {running && <span style={isPhone ? { gridColumn: '1 / -1' } : undefined}><MPill tone="brand">⟳ Scraper running…</MPill></span>}
-          <button style={{ ...btn(), background: '#fff', color: '#15803d', borderColor: '#86efac' }}
-            title="Products whose price fell on a store — buy now (last 7 days)" onClick={() => navigate('/price-drops')}>
-            📉 Price drops{drops ? ` (${drops.length})` : ''}
-          </button>
           <button style={btn()} disabled={!checkable.length} title="Check prices for the products currently shown"
             onClick={runCheck}>⟳ Refresh prices{checkable.length ? ` (${checkable.length})` : ''}</button>
           <button style={btn()} onClick={() => setShowSettings(true)}>⚙ Settings</button>

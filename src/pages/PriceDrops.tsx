@@ -1,8 +1,12 @@
 /*
- * Analytics → Price Drops: every product whose price fell on Amazon, Flipkart,
- * Reliance Digital, Croma or a brand site — a good moment to buy stock.
- * Filter by period, category, brand, store and our own stock; the brand and
- * store breakdowns double as filters (tap a bar).
+ * Analytics → Price Drops: products that became cheaper than ANYWHERE in the market.
+ *
+ * Stores keep matching each other (Amazon is at ₹13,999, so Reliance comes down to
+ * ₹13,999 too) — nothing got cheaper for a buyer, so that is not shown. A row appears
+ * only when one store goes below the lowest price every other store had, and only
+ * while it is still the cheapest. One row per product.
+ * Filter by period, category, brand, store and our own stock; the brand and store
+ * breakdowns double as filters (tap a bar).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -22,8 +26,11 @@ const storeOf = (k: StoreKey) => STORES.find(s => s.key === k) ?? { key: k, labe
 
 interface Drop {
   itemId: string; name: string; brand: string | null; category: string | null; mrp: number | null; store: StoreKey;
-  was: number; now: number; drop: number; pct: number; droppedAt: string; prevAt: string; url: string | null;
+  /** was = the market low just before (cheapest of every store), set by wasStore; storeWas = this store's own earlier price. */
+  was: number; wasStore: StoreKey; storeWas: number; now: number; drop: number; pct: number; droppedAt: string; prevAt: string; url: string | null;
   inStock: boolean | null; effectivePrice: number | null; bestOffer: string | null; stock: number;
+  /** Stores that have since come down to the same price; the next cheapest store above it. */
+  matchedBy: StoreKey[]; nextBest: { store: StoreKey; price: number } | null;
 }
 type Sort = 'pct' | 'amount' | 'new' | 'price';
 type StockF = '' | 'have' | 'none';
@@ -50,7 +57,7 @@ function offerLabel(b: string | null): string {
 }
 
 // Filters survive leaving the page; the last list shows at once while a fresh one loads.
-const KEY = 'erp_price_drops_filters';
+const KEY = 'erp_price_drops_filters_v2';
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
 const cache = new Map<number, Drop[]>();
 
@@ -65,8 +72,8 @@ export default function PriceDrops() {
   const isPhone = useIsPhone();
   const nav = useNavigate();
 
-  const [days, setDays] = useState<number>(saved.days ?? 7);
-  const [rows, setRows] = useState<Drop[] | null>(() => cache.get(saved.days ?? 7) ?? null);
+  const [days, setDays] = useState<number>(saved.days ?? 1);
+  const [rows, setRows] = useState<Drop[] | null>(() => cache.get(saved.days ?? 1) ?? null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [cat, setCat] = useState<string>(saved.cat ?? '');
@@ -149,9 +156,10 @@ export default function PriceDrops() {
   const openItem = (id: string) => nav(`/market-prices?open=${encodeURIComponent(id)}`);
 
   const exportCsv = () => {
-    const head = ['Product', 'Brand', 'Category', 'Store', 'Was', 'Now', 'Drop ₹', 'Drop %', 'With offer', 'Offer', 'Dropped at', 'Our stock', 'Link'];
+    const head = ['Product', 'Brand', 'Category', 'Cheapest store', 'New price', 'Market low before', 'Was on', 'Drop ₹', 'Drop %', 'Next cheapest', 'Next price', 'Matched by', 'With offer', 'Offer', 'Dropped at', 'Our stock', 'Link'];
     const cell = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const lines = [head, ...shown.map(r => [r.name, r.brand, r.category, storeOf(r.store).label, Math.round(r.was), Math.round(r.now), Math.round(r.drop), r.pct,
+    const lines = [head, ...shown.map(r => [r.name, r.brand, r.category, storeOf(r.store).label, Math.round(r.now), Math.round(r.was), storeOf(r.wasStore).label, Math.round(r.drop), pctTxt(r.pct),
+      r.nextBest ? storeOf(r.nextBest.store).label : '', r.nextBest ? Math.round(r.nextBest.price) : '', (r.matchedBy ?? []).map(k => storeOf(k).label).join(' / '),
       r.effectivePrice != null ? Math.round(r.effectivePrice) : '', r.bestOffer ?? '', stamp(r.droppedAt), r.stock, r.url ?? ''])].map(l => l.map(cell).join(','));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
@@ -170,7 +178,10 @@ export default function PriceDrops() {
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
         <div style={{ flex: '1 1 260px', minWidth: 0 }}>
           <div style={{ fontSize: 22, fontWeight: 800, color: M.color.ink }}>📉 Price Drops</div>
-          <div style={{ fontSize: 13, color: M.color.muted, marginTop: 2 }}>Products whose price fell on a store — good time to buy. Out-of-stock listings are left out.</div>
+          <div style={{ fontSize: 13, color: M.color.muted, marginTop: 2, lineHeight: 1.45 }}>
+            New lowest prices in the market — a product shows only when one store goes <b>below every other store</b>.
+            Stores just matching each other are left out, and so is anything out of stock.
+          </div>
         </div>
         <div style={isPhone ? { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 6, width: '100%' } : { display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {PERIODS.map(p => (
@@ -186,8 +197,8 @@ export default function PriceDrops() {
 
       {/* KPIs */}
       <div style={{ display: 'grid', gridTemplateColumns: isPhone ? 'minmax(0,1fr) minmax(0,1fr)' : 'repeat(4, minmax(0,1fr))', gap: 10, marginBottom: 14 }}>
-        <Kpi label="Price drops" value={rows ? String(shown.length) : '…'} sub={rows ? `${kpi.products} product${kpi.products === 1 ? '' : 's'}` : ''} tone="#15803d" />
-        <Kpi label="Average drop" value={rows ? `${kpi.avg.toFixed(1)}%` : '…'} sub={PERIODS.find(p => p.d === days)?.l ? `last ${PERIODS.find(p => p.d === days)!.l}` : ''} tone="#0f766e" />
+        <Kpi label="New market lows" value={rows ? String(shown.length) : '…'} sub="products cheaper than anywhere before" tone="#15803d" />
+        <Kpi label="Average drop" value={rows ? `${kpi.avg.toFixed(1)}%` : '…'} sub={`below the old market low · last ${PERIODS.find(p => p.d === days)?.l ?? ''}`} tone="#0f766e" />
         <Kpi label="Biggest drop" value={kpi.top ? `−${inr(kpi.top.drop)}` : '—'} sub={kpi.top ? kpi.top.name : ''} tone="#b45309" onClick={kpi.top ? () => openItem(kpi.top!.itemId) : undefined} />
         <Kpi label="We have stock" value={rows ? String(kpi.ours) : '…'} sub="products already in stock" tone="#1d4ed8" onClick={() => setStock(stock === 'have' ? '' : 'have')} active={stock === 'have'} />
       </div>
@@ -224,7 +235,7 @@ export default function PriceDrops() {
           <option value="price">Lowest price first</option>
         </select>
         <div data-keep-row style={{ gridColumn: '1 / -1', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, color: M.color.muted }}>
-          <span style={{ flex: 1, minWidth: 0 }}>Showing <b style={{ color: M.color.ink }}>{shown.length}</b> of {rows?.length ?? 0} drops</span>
+          <span style={{ flex: 1, minWidth: 0 }}>Showing <b style={{ color: M.color.ink }}>{shown.length}</b> of {rows?.length ?? 0} products</span>
           {filtersOn && <button onClick={clear} style={{ ...btn(), height: 32 }}>✕ Clear filters</button>}
           <button onClick={exportCsv} disabled={!shown.length} style={{ ...btn(), height: 32 }}>⬇ Export</button>
         </div>
@@ -245,7 +256,7 @@ export default function PriceDrops() {
               </button>
             ))}
           </Panel>
-          <Panel title="By store" hint="tap to filter">
+          <Panel title="Who went lowest" hint="tap to filter">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {!storeBars.length ? <Faint>Nothing for these filters.</Faint> : storeBars.map(s => (
                 <button key={s.key} onClick={() => setStore(store === s.key ? '' : s.key)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, padding: '0 12px', borderRadius: 999, cursor: 'pointer',
@@ -260,36 +271,41 @@ export default function PriceDrops() {
 
       {/* List */}
       {rows === null ? <Faint>Loading price drops…</Faint>
-        : !shown.length ? <MEmpty icon="📉" title={rows.length ? 'No drops match these filters' : 'No price drops in this period'} hint={rows.length ? 'Clear a filter or choose a longer period.' : 'Try a longer period.'} />
+        : !shown.length ? <MEmpty icon="📉" title={rows.length ? 'Nothing matches these filters' : 'No new market lows in this period'} hint={rows.length ? 'Clear a filter or choose a longer period.' : 'No store went below the rest. Try a longer period.'} />
         : isPhone ? (
           <div style={{ display: 'grid', gap: 10 }}>
-            {shown.slice(0, limit).map(d => <DropCard key={d.itemId + d.store} d={d} onOpen={openItem} />)}
+            {shown.slice(0, limit).map(d => <DropCard key={d.itemId} d={d} onOpen={openItem} />)}
           </div>
         ) : (
           <div style={{ background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 12, overflow: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead><tr style={{ background: '#f8fafc' }}>{['Product', 'Category', 'Store', 'Was', 'Now', 'Drop', 'With offer', 'When', 'Our stock', ''].map(h => (
-                <th key={h} style={{ textAlign: 'left', padding: '9px 10px', fontSize: 11, color: M.color.muted, borderBottom: `1px solid ${M.color.line}`, textTransform: 'uppercase', letterSpacing: 0.3 }}>{h}</th>))}</tr></thead>
+              <thead><tr style={{ background: '#f8fafc' }}>{['Product', 'New lowest price', 'Market low before', 'Drop', 'Next cheapest now', 'With offer', 'When', 'Our stock', ''].map(h => (
+                <th key={h} style={{ textAlign: 'left', padding: '9px 10px', fontSize: 11, color: M.color.muted, borderBottom: `1px solid ${M.color.line}`, textTransform: 'uppercase', letterSpacing: 0.3, whiteSpace: 'nowrap' }}>{h}</th>))}</tr></thead>
               <tbody>
                 {shown.slice(0, limit).map(d => {
-                  const s = storeOf(d.store);
+                  const s = storeOf(d.store); const w = storeOf(d.wasStore);
                   return (
-                    <tr key={d.itemId + d.store} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '8px 10px', minWidth: 230 }}>
+                    <tr key={d.itemId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '9px 10px', minWidth: 230 }}>
                         <button onClick={() => openItem(d.itemId)} style={{ background: 'none', border: 'none', padding: 0, fontWeight: 700, color: M.color.ink, cursor: 'pointer', textAlign: 'left' }}>{d.name}</button>
-                        {d.brand && <div style={{ fontSize: 11.5, color: M.color.faint }}>{d.brand}</div>}
+                        <div style={{ fontSize: 11.5, color: M.color.faint }}>{[d.brand, d.category].filter(Boolean).join(' · ')}</div>
                       </td>
-                      <td style={{ padding: '8px 10px', color: M.color.muted, whiteSpace: 'nowrap' }}>{d.category ?? '—'}</td>
-                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', fontWeight: 700, color: s.color }}>{s.label}</td>
-                      <td style={{ padding: '8px 10px', color: M.color.faint, textDecoration: 'line-through', whiteSpace: 'nowrap' }}>{inr(d.was)}</td>
-                      <td style={{ padding: '8px 10px', fontWeight: 800, color: '#15803d', whiteSpace: 'nowrap' }}>{inr(d.now)}</td>
-                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}><Pct d={d} /></td>
-                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }} title={d.bestOffer ?? ''}>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontSize: 15, fontWeight: 900, color: '#15803d' }}>{inr(d.now)}</div>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: s.color }}>{s.label}{!!d.matchedBy?.length && <span style={{ color: M.color.muted, fontWeight: 500 }}> · also {d.matchedBy.map(k => storeOf(k).label).join(', ')}</span>}</div>
+                      </td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }} title={d.wasStore !== d.store ? `${s.label} itself was ${inr(d.storeWas)}` : ''}>
+                        <div style={{ color: M.color.muted, textDecoration: 'line-through' }}>{inr(d.was)}</div>
+                        <div style={{ fontSize: 11.5, color: M.color.faint }}>lowest was {d.wasStore === d.store ? `${w.label} itself` : w.label}</div>
+                      </td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}><Pct d={d} /></td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}><NextBest d={d} /></td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }} title={d.bestOffer ?? ''}>
                         {d.effectivePrice != null ? <><b style={{ color: '#15803d' }}>{inr(d.effectivePrice)}</b><div style={{ fontSize: 11, color: M.color.muted, maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>{offerLabel(d.bestOffer)}</div></> : '—'}
                       </td>
-                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', color: M.color.muted }} title={`Was ${inr(d.was)} on ${stamp(d.prevAt)} · dropped ${stamp(d.droppedAt)}`}>{ago(d.droppedAt)}</td>
-                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', fontWeight: 700, color: d.stock > 0 ? M.color.good : M.color.bad }}>{d.stock > 0 ? d.stock : 'No stock'}</td>
-                      <td style={{ padding: '8px 10px' }}>{d.url && <a href={d.url} target="_blank" rel="noreferrer" style={{ ...btn(true), height: 30, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Buy ↗</a>}</td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap', color: M.color.muted }} title={`Dropped ${stamp(d.droppedAt)}`}>{ago(d.droppedAt)}</td>
+                      <td style={{ padding: '9px 10px', whiteSpace: 'nowrap', fontWeight: 700, color: d.stock > 0 ? M.color.good : M.color.bad }}>{d.stock > 0 ? d.stock : 'No stock'}</td>
+                      <td style={{ padding: '9px 10px' }}>{d.url && <a href={d.url} target="_blank" rel="noreferrer" style={{ ...btn(true), height: 30, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Buy ↗</a>}</td>
                     </tr>
                   );
                 })}
@@ -337,19 +353,31 @@ function Pct({ d }: { d: Drop }) {
   </span>;
 }
 
+function NextBest({ d }: { d: Drop }) {
+  if (!d.nextBest) return <span style={{ fontSize: 12, color: M.color.muted }}>{d.matchedBy?.length ? 'matched — no one cheaper' : 'only store with a price'}</span>;
+  const n = storeOf(d.nextBest.store);
+  return <span style={{ fontSize: 12.5 }}><b style={{ color: n.color }}>{n.label}</b> {inr(d.nextBest.price)} <span style={{ color: '#15803d', fontWeight: 700 }}>(+{inr(d.nextBest.price - d.now)})</span></span>;
+}
+
 function DropCard({ d, onOpen }: { d: Drop; onOpen: (id: string) => void }) {
-  const s = storeOf(d.store);
+  const s = storeOf(d.store); const w = storeOf(d.wasStore);
   return (
     <div style={{ background: '#fff', border: `1px solid ${M.color.line}`, borderLeft: `4px solid ${s.color}`, borderRadius: 12, padding: 12, minWidth: 0 }}>
-      <button onClick={() => onOpen(d.itemId)} style={{ minHeight: 0, background: 'none', border: 'none', padding: 0, fontWeight: 800, fontSize: 14.5, color: M.color.ink, cursor: 'pointer', textAlign: 'left', lineHeight: 1.3 }}>{d.name}</button>
+      <div data-keep-row style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+        <button onClick={() => onOpen(d.itemId)} style={{ flex: 1, minWidth: 0, minHeight: 0, background: 'none', border: 'none', padding: 0, fontWeight: 800, fontSize: 14.5, color: M.color.ink, cursor: 'pointer', textAlign: 'left', lineHeight: 1.3 }}>{d.name}</button>
+        <span style={{ fontSize: 12, fontWeight: 800, color: '#fff', background: d.pct >= 10 ? '#15803d' : '#22c55e', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap' }}>−{pctTxt(d.pct)}%</span>
+      </div>
       <div style={{ fontSize: 11.5, color: M.color.faint, marginTop: 2 }}>{[d.brand, d.category].filter(Boolean).join(' · ')}</div>
       <div data-keep-row style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 12, fontWeight: 800, color: s.color }}>{s.label}</span>
-        <span style={{ fontSize: 12, color: M.color.faint, textDecoration: 'line-through' }}>{inr(d.was)}</span>
-        <span style={{ fontSize: 18, fontWeight: 900, color: '#15803d' }}>{inr(d.now)}</span>
-        <span style={{ marginLeft: 'auto' }}><span style={{ fontSize: 12, fontWeight: 800, color: '#fff', background: d.pct >= 10 ? '#15803d' : '#22c55e', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap' }}>−{pctTxt(d.pct)}%</span></span>
+        <span style={{ fontSize: 20, fontWeight: 900, color: '#15803d' }}>{inr(d.now)}</span>
+        <span style={{ fontSize: 13, fontWeight: 800, color: s.color }}>on {s.label}</span>
       </div>
-      {d.effectivePrice != null && <div style={{ fontSize: 12, color: '#15803d', fontWeight: 700, marginTop: 3 }}>{inr(d.effectivePrice)} <span style={{ fontWeight: 500 }}>with offer</span><span style={{ color: M.color.muted, fontWeight: 500 }}> · {offerLabel(d.bestOffer)}</span></div>}
+      <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 2 }}>
+        Market low was <span style={{ textDecoration: 'line-through' }}>{inr(d.was)}</span> ({d.wasStore === d.store ? `${w.label} itself` : w.label}) · <b style={{ color: '#15803d' }}>−{inr(d.drop)}</b>
+      </div>
+      <div style={{ fontSize: 12.5, marginTop: 4 }}>Next cheapest: <NextBest d={d} /></div>
+      {!!d.matchedBy?.length && <div style={{ fontSize: 12, color: M.color.muted, marginTop: 2 }}>Also at this price: {d.matchedBy.map(k => storeOf(k).label).join(', ')}</div>}
+      {d.effectivePrice != null && <div style={{ fontSize: 12, color: '#15803d', fontWeight: 700, marginTop: 4 }}>{inr(d.effectivePrice)} <span style={{ fontWeight: 500 }}>with offer</span><span style={{ color: M.color.muted, fontWeight: 500 }}> · {offerLabel(d.bestOffer)}</span></div>}
       <div data-keep-row style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
         <span style={{ fontSize: 12, color: M.color.muted, flex: 1, minWidth: 0 }}>{ago(d.droppedAt)} · our stock <b style={{ color: d.stock > 0 ? M.color.good : M.color.bad }}>{d.stock > 0 ? d.stock : 'none'}</b></span>
         {d.url && <a href={d.url} target="_blank" rel="noreferrer" style={{ ...btn(true), height: 34, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Buy ↗</a>}
