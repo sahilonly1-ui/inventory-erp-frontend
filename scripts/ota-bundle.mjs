@@ -31,6 +31,8 @@ if (process.env.NETLIFY === 'true' || process.env.OTA_ZIP === '1') {
   rmSync(join(DIST, 'ota'), { recursive: true, force: true });
   mkdirSync(join(DIST, 'ota'), { recursive: true });
   writeFileSync(join(DIST, 'ota', `${id}.zip`), zip);
-  writeFileSync(join(DIST, 'ota', 'manifest.json'), JSON.stringify({ id, builtAt, url: `ota/${id}.zip`, size: zip.length }));
+  // The updater plugin refuses a bundle without its SHA-256 (it checks the download against it).
+  const checksum = createHash('sha256').update(zip).digest('hex');
+  writeFileSync(join(DIST, 'ota', 'manifest.json'), JSON.stringify({ id, builtAt, url: `ota/${id}.zip`, size: zip.length, checksum }));
   console.log(`[ota] bundle ota/${id}.zip ${(zip.length / 1024).toFixed(0)} KB`);
 }

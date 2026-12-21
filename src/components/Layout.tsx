@@ -9,6 +9,7 @@ import { FitToScreen } from './FitToScreen';
 import { biometricEnabled, disableBiometric } from '../native/biometric';
 import { isNative } from '../native/scanner';
 import { watchCardTables } from '../mobile/cardTables';
+import { otaState, subscribeOta, checkForUpdate, type OtaState } from '../native/liveUpdate';
 
 type Group = 'Operations' | 'Inventory' | 'Masters' | 'Analytics' | 'System';
 type NavItem = { to: string; label: string; short?: string; svg: string; perm?: string; primary?: boolean; group: Group };
@@ -100,7 +101,24 @@ function UserFooter({ onSignOut }: { onSignOut: () => void }) {
         </button>
       )}
       <ThemeSwitch />
+      {isNative() && <AppUpdateLine />}
       <button className="nav-signout" onClick={onSignOut}>Sign out</button>
+    </div>
+  );
+}
+
+/** APK only: which web build the app runs and what the live updater is doing, with "Check now". */
+function AppUpdateLine() {
+  const [s, setS] = useState<OtaState>(otaState());
+  useEffect(() => subscribeOta(setS), []);
+  const busy = s.phase === 'checking' || s.phase === 'downloading' || s.phase === 'applying';
+  const tone = s.phase === 'error' ? '#dc2626' : s.phase === 'latest' ? '#15803d' : '#475467';
+  return (
+    <div style={{ fontSize: 11.5, color: '#475467', padding: '6px 2px', lineHeight: 1.4 }}>
+      <div>App build <b>{s.build ? s.build.slice(0, 7) : '—'}</b>{s.message && <> · <span style={{ color: tone }}>{s.message}</span></>}</div>
+      <button className="nav-signout" style={{ color: '#2563eb', padding: '4px 0' }} disabled={busy} onClick={() => void checkForUpdate()}>
+        {busy ? 'Working…' : s.phase === 'ready' ? 'Update now' : 'Check for update now'}
+      </button>
     </div>
   );
 }
