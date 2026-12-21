@@ -20,7 +20,8 @@ interface Cand { productId: string; model: string; brand: string; ean: string; c
   /** Its best website match is already linked to another ERP product. */
   takenMatch?: { variantId: string; name: string; why: string; score: number; linkedTo: { productId: string; model: string } } | null }
 interface LogRow { id: string; runId: string; kind: string; productId: string; name: string; oldValue: string; newValue: string; status: string; reason: string; dry: boolean; createdAt: string }
-interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null; storeMrp?: number | null; storeTitle?: string | null }
+interface Hold { productId: string; model: string; brand: string; currentPrice: number | null; proposedPrice: number; store: string; reason: string; mrp: number | null; cost: number | null; createdAt: string; sourceUrl?: string | null; websiteUrl?: string | null; storeMrp?: number | null; storeTitle?: string | null;
+  firstAt?: string; storeFetchedAt?: string | null; storePriceNow?: number | null; storeInStock?: boolean | null }
 
 const rs = (n: number | null | undefined) => (n === null || n === undefined || n === ('' as any) ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
 const when = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -595,14 +596,27 @@ function HoldsTab({ reload }: { reload: () => void }) {
       setSel(new Set()); await load(); reload();
     } catch (e: any) { alert(e?.message || 'Failed'); } finally { setBusy(null); }
   };
+  // Refresh: read the stores again and re-check every waiting price (changed ones are replaced, gone ones disappear).
+  const refresh = async () => {
+    setBusy('Checking the waiting prices again…');
+    try {
+      const r = await api<{ products: number; requested: number }>('/shopify/holds/refresh', { method: 'POST' }, true, 180_000);
+      await load(); reload();
+      if (r.requested) { setBusy(`Re-checked. The stores are being read again for ${r.requested} product(s) — this list updates by itself in a few minutes.`); setTimeout(() => { setBusy(null); load(); }, 90_000); return; }
+    } catch (e: any) { alert(e?.message || 'Could not refresh'); }
+    setBusy(null);
+  };
+  const ago = (iso?: string | null) => { if (!iso) return '—'; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000); return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const when = (iso?: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
   if (!rows) return <div style={card}>Loading…</div>;
-  if (!rows.length) return <div style={card}>No price changes waiting. Prices that break a safety rule show up here.</div>;
+  if (!rows.length) return <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}><div style={{ flex: 1 }}>No price changes waiting. Price drops that break a safety rule show up here.</div><button style={btn()} disabled={!!busy} onClick={refresh}>⟳ Refresh</button></div>;
   const all = rows.length > 0 && rows.every(h => sel.has(h.productId));
   const toggle = (id: string) => setSel(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   return (
     <div>
       <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ flex: '1 1 260px', fontSize: 13, color: M.color.muted }}>{rows.length} price change(s) waiting. Tick some or all, then approve or reject them together. Check the store page (link in each row) before approving big changes.</div>
+        <button style={btn()} disabled={!!busy} onClick={refresh} title="Read the stores again and re-check every waiting price">⟳ Refresh</button>
         <button style={btn()} disabled={!!busy} onClick={() => setSel(all ? new Set() : new Set(rows.map(h => h.productId)))}>{all ? 'Clear selection' : `Select all (${rows.length})`}</button>
         <button style={btn(true)} disabled={!!busy || !sel.size} onClick={() => bulk('approve')}>Approve selected ({sel.size})</button>
         <button style={btn(false, true)} disabled={!!busy || !sel.size} onClick={() => bulk('reject')}>Reject selected ({sel.size})</button>
@@ -611,7 +625,7 @@ function HoldsTab({ reload }: { reload: () => void }) {
       <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr><th style={{ ...th, width: 34 }}><input type="checkbox" checked={all} onChange={() => setSel(all ? new Set() : new Set(rows.map(h => h.productId)))} /></th>
-            <th style={th}>Product</th><th style={th}>Change</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}></th></tr></thead>
+            <th style={th}>Product</th><th style={th}>Change</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}>When</th><th style={th}></th></tr></thead>
           <tbody>{rows.map(h => {
             const up = h.currentPrice != null && h.proposedPrice > h.currentPrice, down = h.currentPrice != null && h.proposedPrice < h.currentPrice;
             const cls = up ? 'chg-up' : down ? 'chg-down' : '';
@@ -632,6 +646,18 @@ function HoldsTab({ reload }: { reload: () => void }) {
                   ? <div style={{ fontSize: 12, marginTop: 3 }}><b className="chg-up">New website MRP {rs(m.mrp)}</b><div style={{ color: M.color.muted }}>from {STORE_LABEL[h.store] ?? h.store}</div></div>
                   : h.mrp && h.proposedPrice > h.mrp ? <div style={{ fontSize: 12, marginTop: 3, color: M.color.muted }}>Store MRP not found — website MRP left empty</div> : null; })()}</td>
               <td style={{ ...td, color: M.color.warn }}>{h.reason}</td>
+              <td style={{ ...td, fontSize: 12, whiteSpace: 'nowrap' }}>
+                {(() => {
+                  const old = !h.storeFetchedAt || Date.now() - new Date(h.storeFetchedAt).getTime() > 36 * 3_600_000;
+                  const moved = h.storePriceNow != null && Math.round(h.storePriceNow) !== Math.round(h.proposedPrice);
+                  return <>
+                    <div title="When this price was first proposed">Proposed {when(h.firstAt ?? h.createdAt)}</div>
+                    <div className={old ? 'chg-down' : ''} style={{ color: old ? undefined : M.color.muted }} title="When the store page was last read">Store read {ago(h.storeFetchedAt)}{old ? ' — old, Refresh' : ''}</div>
+                    {moved && <div className="chg-down" style={{ fontWeight: 700 }}>Store now {rs(h.storePriceNow)} — Refresh</div>}
+                    {h.storeInStock === false && <div className="chg-down" style={{ fontWeight: 700 }}>Store: out of stock — Refresh</div>}
+                  </>;
+                })()}
+              </td>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>
                 <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} onClick={() => { const m = newMrpOf(h); if (confirm(`Set the website price to ${rs(h.proposedPrice)}${m.fromStore ? ` and the website MRP to ${rs(m.mrp)} (from ${STORE_LABEL[h.store] ?? h.store})` : ''}?`)) act(h.productId, 'approve'); }}>Approve</button>
                 <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} onClick={() => act(h.productId, 'reject')}>Reject</button>
@@ -905,6 +931,7 @@ interface HistRow { id: string; runId: string; kind: string; productId: string |
 const TRIGGER: Record<string, string> = {
   'stock-change': 'Stock In/Out in ERP', schedule: 'Automatic check (every 3 min)', manual: 'Run now (Live)', 'mismatch-fix': 'Fix on Mismatches',
   'shopify-manual': '✋ Changed by hand on Shopify', 'shopify-order': '🛒 Website order',
+  'approvals-refresh': 'Refresh on Price approvals', 'store-reread': 'New store reading',
 };
 function HistoryTab() {
   const [rows, setRows] = useState<HistRow[] | null>(null);
