@@ -18,7 +18,7 @@ type Row = {
   price: number; priceEdited: boolean; costPrice: number; mrp: number;
   status: 'PENDING' | 'FETCHING' | 'OK' | 'NOT_FOUND' | 'ERROR' | 'NO_AI';
   specs: Record<string, string>; sources: string[]; error: string | null; sourceUrl: string | null; manual: boolean;
-  market?: { price: number; effective: number; store: string; offer: string | null; at: string } | null;
+  market?: { price: number; effective: number; store: string; offer: string | null; at: string; url?: string | null } | null;
 };
 type Sheet = { category: { id: string; name: string }; fields: Field[]; rows: Row[]; aiEnabled: boolean };
 type Cat = { id: string; name: string; count: number };
@@ -274,8 +274,12 @@ td.na{color:#888;font-style:italic}
             <div className="sp-box" style={{ background: '#f0fdf4', borderColor: '#bbf7d0' }}>
               <div data-keep-row style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
                 <span style={{ fontSize: 10.5, fontWeight: 800, color: '#166534', textTransform: 'uppercase', letterSpacing: '.06em' }}>Market best</span>
-                <span style={{ fontSize: 11.5, color: '#64748b', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.market.store}</span>
-                <span style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>{inr(r.market.price)}</span>
+                <span style={{ fontSize: 11.5, color: '#64748b', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {r.market.url ? <a href={r.market.url} target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 700, textDecoration: 'none' }}>{r.market.store} ↗</a> : r.market.store}
+                </span>
+                {r.market.url
+                  ? <a href={r.market.url} target="_blank" rel="noreferrer" style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', textDecoration: 'none' }}>{inr(r.market.price)}</a>
+                  : <span style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>{inr(r.market.price)}</span>}
               </div>
               {r.market.effective < r.market.price && (
                 <div style={{ marginTop: 3, fontSize: 12.5, color: '#15803d', fontWeight: 700, lineHeight: 1.35 }}>
@@ -562,8 +566,17 @@ td.na{color:#888;font-style:italic}
                         <td style={{ ...cell, overflow: 'hidden' }}
                           title={r.market ? `Lowest market price — ${r.market.store}: ${inr(r.market.price)}${r.market.effective < r.market.price ? `\n${inr(r.market.effective)} with ${r.market.offer ?? 'bank offer'}` : ''}` : 'No current market price (see Market Prices)'}>
                           {r.market ? <>
-                            <div style={{ fontWeight: 800, fontSize: 13.5, color: '#0f172a' }}>{inr(r.market.price)}</div>
-                            <div style={{ fontSize: 10, color: '#64748b' }}>{r.market.store}</div>
+                            {r.market.url ? (
+                              // Opens the store page with this price, like on Market Prices.
+                              <a href={r.market.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} style={{ textDecoration: 'none', display: 'block' }}
+                                title={`Open on ${r.market.store}`}>
+                                <div style={{ fontWeight: 800, fontSize: 13.5, color: '#0f172a' }}>{inr(r.market.price)}</div>
+                                <div style={{ fontSize: 10, color: '#2563eb', fontWeight: 700 }}>{r.market.store} ↗</div>
+                              </a>
+                            ) : <>
+                              <div style={{ fontWeight: 800, fontSize: 13.5, color: '#0f172a' }}>{inr(r.market.price)}</div>
+                              <div style={{ fontSize: 10, color: '#64748b' }}>{r.market.store}</div>
+                            </>}
                             {r.market.effective < r.market.price && <>
                               <div style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700, whiteSpace: 'nowrap' }}>{inr(r.market.effective)} <span style={{ fontWeight: 500, fontSize: 10 }}>with offer</span></div>
                               <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.3, overflowWrap: 'anywhere' }}>{shortOffer(r.market.offer)}</div>
