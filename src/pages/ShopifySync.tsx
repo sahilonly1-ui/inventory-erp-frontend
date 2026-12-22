@@ -673,7 +673,7 @@ function HoldsTab({ reload }: { reload: () => void }) {
 interface ListingJob { id: string; name: string; brand: string; store: string; url: string; status: string; attempts: number; error: string | null; shopifyProductId: string | null; colours: number; photos: number; updatedAt: string;
   /** Prices that need the admin's OK (below cost / above MRP) before the listing is made. */
   approval?: { codes: string[]; items: string[] } | null }
-const APPROVAL_LABEL: Record<string, string> = { below_cost: 'below your cost price', above_mrp: 'above the MRP', no_price: 'missing or not clean (those variants go up at their MRP)' };
+const APPROVAL_LABEL: Record<string, string> = { below_cost: 'below your cost price', above_mrp: 'above the MRP', no_price: 'missing or not clean (those variants go up at their MRP; with no MRP they are left out)' };
 // Older failed rows have no warning list yet; a missing/unclear store price can still be accepted.
 const codesOf = (r: { approval?: { codes: string[]; items: string[] } | null; error: string | null; status: string }) =>
   r.approval?.codes.length ? r.approval
