@@ -698,7 +698,9 @@ function NewListingsTab({ shop }: { shop: string | null }) {
     const msg = `"${r.name}" — the ${STORE_LABEL[r.store] ?? r.store} price is ${what}:\n\n${ap.items.map(i => '• ' + i).join('\n')}\n\nAccept and create the listing on the website anyway?`;
     if (!confirm(msg)) return;
     act(async () => {
-      const res = await api<{ status: string; error?: string }>(`/shopify/listings/${r.id}/approve`, { method: 'POST', body: JSON.stringify({ codes: ap.codes }) });
+      const res = await api<{ status: string; error?: string; approval?: { codes: string[]; items: string[] } | null }>(`/shopify/listings/${r.id}/approve`, { method: 'POST', body: JSON.stringify({ codes: ap.codes }) });
+      // A further warning (another variant) is asked right away; what was accepted before stays accepted.
+      if (res?.status === 'failed' && res.approval?.codes?.length) { setTimeout(() => review({ ...r, status: 'failed', error: res.error ?? null, approval: res.approval }), 0); return; }
       if (res?.status === 'failed') alert(`Still not created: ${res.error ?? 'see the row'}`);
     });
   };
