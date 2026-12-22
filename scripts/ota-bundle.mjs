@@ -4,6 +4,7 @@
 // Netlify it also zips the build into dist/ota/<id>.zip and writes
 // dist/ota/manifest.json, which the app checks on launch: when the website's id
 // differs from the app's own, the app downloads that zip and switches to it, so
+// (shop-media/ holds pictures for the website's product pages — not part of the app)
 // every web change reaches the phones without a new APK.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { zipSync } from 'fflate';
 
 const DIST = 'dist';
 const files = [];
-const walk = (d) => { for (const n of readdirSync(d).sort()) { const p = join(d, n); if (statSync(p).isDirectory()) { if (relative(DIST, p) !== 'ota') walk(p); } else files.push(p); } };
+const walk = (d) => { for (const n of readdirSync(d).sort()) { const p = join(d, n); if (statSync(p).isDirectory()) { if (!['ota', 'shop-media'].includes(relative(DIST, p))) walk(p); } else files.push(p); } };
 walk(DIST);
 const rel = (p) => relative(DIST, p).split(sep).join('/');
 const app = files.filter(p => rel(p) !== 'build-id.json');
