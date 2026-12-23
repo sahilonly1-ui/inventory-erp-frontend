@@ -373,6 +373,15 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
     } catch (e: any) { alert(e?.message || 'Could not add'); }
     finally { setAdding(null); }
   };
+  // The admin looked: the link is right (website colour name differs, etc.) — not flagged again for this website item.
+  const verify = async (p: Cand) => {
+    if (!p.linked) return;
+    if (!confirm(`"${p.model}" ↔ website "${p.linked.name}" is the same product?\n\nIt won't be flagged again (unless it is linked to another website item).`)) return;
+    const before = data;
+    setData(d => d && ({ ...d, products: d.products.map(x => x.productId === p.productId && x.linked ? { ...x, linked: { ...x.linked, check: false } } : x) }));
+    try { await api(`/shopify/links/${p.productId}/verify`, { method: 'POST', body: JSON.stringify({ ok: true }) }); onChange(); }
+    catch (e: any) { setData(before); alert(e?.message || 'Could not save'); }
+  };
   const unlink = async (productId: string) => {
     if (!confirm('Unlink? The sync will stop changing this product on the website.')) return;
     try { await api(`/shopify/links/${productId}`, { method: 'DELETE' }); onChange(); load(); }
@@ -489,7 +498,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                       {(p.linked.adminUrl || p.linked.websiteUrl) && <div style={{ fontSize: 12, marginTop: 3, display: 'flex', gap: 12 }}>
                         {p.linked.adminUrl && <a href={p.linked.adminUrl} target="_blank" rel="noreferrer">Open in Shopify ↗</a>}
                         {p.linked.websiteUrl && <a href={p.linked.websiteUrl} target="_blank" rel="noreferrer">View on website ↗</a>}</div>}
-                      {p.linked.check && <div style={{ fontSize: 11.5, color: M.color.bad }}>⚠ colour/variant in the ERP name is not in the website name — check, unlink if wrong</div>}
+                      {p.linked.check && <div style={{ fontSize: 11.5, color: M.color.bad }}>⚠ colour/variant in the ERP name is not in the website name — check: if it is the same phone press ✓ Link is correct, else Unlink / Change…</div>}
                       {!!p.linked.extras?.length && <div style={{ fontSize: 12, marginTop: 4, padding: '4px 8px', background: '#f0fdf4', borderRadius: 6, color: M.color.ink }}>
                         ➕ Stock also counted from: {p.linked.extras.map(e => `${e.model} (${e.stock})`).join(', ')} · website gets <b>{p.linked.totalStock}</b></div>}
                       <div style={{ fontSize: 12, marginTop: 4, display: 'flex', gap: 12 }}>
@@ -533,6 +542,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                 </td>
                 <td style={td}>
                   {p.linked ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {p.linked.check && <button style={{ ...btn(true), ...sm, ...ok }} title="Same product — don't flag this link again" onClick={() => verify(p)}>✓ Link is correct</button>}
                       <button style={{ ...btn(), ...sm }} title="Link this ERP product to a different website item" onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Change…</button>
                       <button style={{ ...btn(false, true), ...sm }} onClick={() => unlink(p.productId)}>Unlink</button></div>
                     : p.alsoIn ? <button style={{ ...btn(false, true), ...sm }} onClick={() => removeStock(p.productId)}>Remove</button>
