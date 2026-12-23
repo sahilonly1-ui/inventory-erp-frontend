@@ -143,7 +143,8 @@ export default function MarketPrices() {
   useEffect(() => {
     if (!isAdmin) return;
     let t: ReturnType<typeof setTimeout>;
-    const loop = () => { t = setTimeout(async () => { await load(true); loop(); }, busyRef.current ? 3000 : 30000); };
+    // Not while the tab is in the background; every 10 s while a check runs, else every minute.
+    const loop = () => { t = setTimeout(async () => { if (!document.hidden) await load(true); loop(); }, busyRef.current ? 10000 : 60000); };
     loop();
     return () => clearTimeout(t);
   }, [isAdmin, load]);

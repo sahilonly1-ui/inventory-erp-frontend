@@ -25,12 +25,25 @@ interface Hold { productId: string; model: string; brand: string; currentPrice: 
 
 const rs = (n: number | null | undefined) => (n === null || n === undefined || n === ('' as any) ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
 const when = (s: string) => new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+// One button look for the whole page: same height, never wraps onto two lines, links look the same as buttons.
 const btn = (primary = false, danger = false): React.CSSProperties => ({
-  padding: '8px 14px', borderRadius: 9, fontSize: 13, fontWeight: 700, cursor: 'pointer',
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, whiteSpace: 'nowrap', lineHeight: 1.2,
+  padding: '8px 14px', borderRadius: 9, fontSize: 13, fontWeight: 700, cursor: 'pointer', textDecoration: 'none', boxSizing: 'border-box',
   border: `1px solid ${danger ? '#fca5a5' : primary ? M.color.brand : M.color.line}`,
   background: danger ? '#fef2f2' : primary ? M.color.brand : '#fff', color: danger ? M.color.bad : primary ? '#fff' : M.color.ink,
 });
+/** Small buttons inside tables and toolbars. */
+const sm: React.CSSProperties = { padding: '5px 11px', fontSize: 12, borderRadius: 8 };
+/** Green "do it" button (accept, create). */
+const ok: React.CSSProperties = { background: '#15803d', borderColor: '#15803d', color: '#fff' };
 const card: React.CSSProperties = { background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 12, padding: 16, marginBottom: 14 };
+/** Every tab's table sits in the same scrolling card. */
+const tableBox: React.CSSProperties = { ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' };
+/** Toolbars: a row of buttons / filters. */
+const bar: React.CSSProperties = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' };
+const hint: React.CSSProperties = { fontSize: 12.5, color: M.color.muted };
+/** Filter dropdowns and boxes: one size everywhere (the app's forms are otherwise full-width). */
+const field: React.CSSProperties = { width: 'auto', minWidth: 170, maxWidth: 240, flex: '0 0 auto', padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, background: '#fff', boxSizing: 'border-box' };
 const th: React.CSSProperties = { textAlign: 'left', padding: '8px 10px', fontSize: 12, color: M.color.muted, borderBottom: `1px solid ${M.color.line}`, position: 'sticky', top: 0, background: '#f8fafc', zIndex: 1 };
 // The app's global form styles make inputs full-width; ticks and radios here stay small.
 const tickBox: React.CSSProperties = { width: 16, height: 16, minWidth: 16, margin: 0, padding: 0, flex: 'none', accentColor: M.color.brand, cursor: 'pointer' };
@@ -38,6 +51,17 @@ const flagLabel: React.CSSProperties = { display: 'flex', flexDirection: 'row', 
 const td: React.CSSProperties = { padding: '8px 10px', fontSize: 13, borderBottom: `1px solid ${M.color.line}`, verticalAlign: 'top' };
 
 let statusCache: Status | null = null;
+
+const TAB_INFO: Record<Tab, [string, string]> = {
+  setup: ['Setup', 'Connect the store, choose the stock location, set the safety limits and switch the sync on.'],
+  link: ['Link products', 'Each ERP product is tied to its website variant. Only linked products are ever changed on the website.'],
+  rules: ['Price rules', 'Which store’s price the website follows, brand by brand.'],
+  run: ['Dry run & log', 'See what the sync would change before it does, and what it changed last time.'],
+  holds: ['Price approvals', 'Price drops that need your OK before they reach the website.'],
+  new: ['New listings', 'Products not on the website yet: read from a store page and created on Shopify with photos, variants, prices and stock.'],
+  mismatch: ['Mismatches', 'Everywhere the website and the inventory disagree, with a fix next to each.'],
+  history: ['History', 'Every change made on the website — by the ERP, by hand on Shopify, or by an order.'],
+};
 
 export default function ShopifySync() {
   const { user } = useAuth();
@@ -67,7 +91,7 @@ export default function ShopifySync() {
   const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
 
   return (
-    <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, margin: '0 auto' }}>
+    <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, width: '100%', boxSizing: 'border-box', margin: '0 auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
         <div style={{ flex: '1 1 260px' }}>
           <div style={{ fontSize: 22, fontWeight: 800, color: M.color.ink }}>Shopify Sync</div>
@@ -79,8 +103,17 @@ export default function ShopifySync() {
       </div>
       {err && <div style={{ ...card, background: M.color.badBg, color: M.color.bad }}>{err}</div>}
 
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-        {tabs.map(([k, l]) => <button key={k} style={{ ...btn(tab === k), padding: '7px 12px' }} onClick={() => setTab(k)}>{l}</button>)}
+      <div role="tablist" style={{ display: 'flex', gap: 2, flexWrap: 'wrap', marginBottom: 16, borderBottom: `1px solid ${M.color.line}` }}>
+        {tabs.map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={{
+            padding: '10px 14px', fontSize: 13.5, fontWeight: tab === k ? 800 : 600, cursor: 'pointer', whiteSpace: 'nowrap',
+            background: 'transparent', border: 'none', borderBottom: `3px solid ${tab === k ? M.color.brand : 'transparent'}`, marginBottom: -1,
+            color: tab === k ? M.color.brand : M.color.muted, borderRadius: 0, width: 'auto',
+          }}>{l}</button>))}
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ fontSize: 17, fontWeight: 800, color: M.color.ink }}>{TAB_INFO[tab][0]}</div>
+        <div style={{ ...hint, marginTop: 2 }}>{TAB_INFO[tab][1]}</div>
       </div>
 
       {st && tab === 'setup' && <Setup st={st} busy={busy} saveSettings={saveSettings} ready={ready} />}
@@ -122,7 +155,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
         {st.shops.length > 0 && (
           <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <span style={{ fontSize: 13 }}>Sync writes to:</span>
-            <select value={s.shop ?? ''} onChange={e => saveSettings({ shop: e.target.value || null })} disabled={busy === 'settings'} style={{ padding: 8, borderRadius: 8 }}>
+            <select value={s.shop ?? ''} onChange={e => saveSettings({ shop: e.target.value || null })} disabled={busy === 'settings'} style={{ ...field, maxWidth: 320 }}>
               <option value="">— choose —</option>
               {st.shops.map(x => <option key={x.shop} value={x.shop}>{x.shop}</option>)}
             </select>
@@ -144,7 +177,7 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
         <div style={card}>
           <div style={{ fontWeight: 800, marginBottom: 8 }}>Stock location on Shopify</div>
           {locs === null ? <span style={{ fontSize: 13, color: M.color.muted }}>Loading locations…</span> : (
-            <select value={s.locationId ?? ''} onChange={e => saveSettings({ locationId: e.target.value || null })} style={{ padding: 8, borderRadius: 8 }}>
+            <select value={s.locationId ?? ''} onChange={e => saveSettings({ locationId: e.target.value || null })} style={{ ...field, maxWidth: 320 }}>
               <option value="">— choose —</option>
               {locs.filter(l => l.isActive).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
@@ -351,13 +384,14 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
     } catch (e: any) { alert(e?.message || 'Could not start'); }
     finally { setSaving(false); }
   };
-  const sel: React.CSSProperties = { width: 200, padding: '7px 8px', border: `1px solid ${M.color.line}`, borderRadius: 8, maxWidth: 220 };
+  const sel = field;
 
   return (
+    <>
     <div style={card}>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+      <div style={{ ...bar, marginBottom: 10 }}>
         {([['todo', 'In stock, not linked'], ['exact', `Exact matches (${exactCount})`], ['linked', 'Linked'], ['check', `⚠ Check links (${checkCount})`], ['all', 'All']] as const).map(([k, l]) =>
-          <button key={k} style={{ ...btn(filter === k), padding: '6px 10px' }} onClick={() => setFilter(k)}>{l}</button>)}
+          <button key={k} style={{ ...btn(filter === k), ...sm }} onClick={() => setFilter(k)}>{l}</button>)}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
         <select value={cat} onChange={e => { setCat(e.target.value); setBrand(''); }} style={sel}>
@@ -368,9 +402,9 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
           <option value="">All brands</option>
           {brands.map(b => <option key={b} value={b}>{b}</option>)}
         </select>
-        <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ width: 260, padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, minWidth: 220 }} />
-        {(cat || brand || qtext) && <button style={{ ...btn(), padding: '6px 10px' }} onClick={() => { setCat(''); setBrand(''); setQtext(''); }}>Clear filters</button>}
-        <button style={{ ...btn(), padding: '6px 10px' }} disabled={refreshing} title="Read the website products again (after adding or changing products on Shopify)" onClick={() => load(true)}>
+        <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...field, minWidth: 240, maxWidth: 320 }} />
+        {(cat || brand || qtext) && <button style={{ ...btn(), ...sm }} onClick={() => { setCat(''); setBrand(''); setQtext(''); }}>Clear filters</button>}
+        <button style={{ ...btn(), ...sm }} disabled={refreshing} title="Read the website products again (after adding or changing products on Shopify)" onClick={() => load(true)}>
           {refreshing ? '⟳ Updating…' : '⟳ Refresh from Shopify'}
         </button>
         {data.shopifyReadAt && <span style={{ fontSize: 11.5, color: M.color.faint }}>website read {Math.max(0, Math.round((Date.now() - data.shopifyReadAt) / 60000))} min ago</span>}
@@ -387,16 +421,17 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
             <b>{nChosen + nCreate}</b> selected
             {(nChosen > 0 || nCreate > 0) && <span style={{ color: M.color.muted }}> — {nChosen} to link with a website product, {nCreate} need a new listing</span>}
           </span>
-          {selectable.length > 0 && <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true, true)}>Select exact matches shown</button>}
-          <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => tickAll(true)}>Select all shown ({actionable})</button>
-          {(nChosen > 0 || nCreate > 0) && <button style={{ ...btn(), padding: '5px 10px', fontSize: 12 }} onClick={() => { setChosen({}); setCreateSel({}); }}>Clear selection</button>}
+          {selectable.length > 0 && <button style={{ ...btn(), ...sm }} onClick={() => tickAll(true, true)}>Select exact matches shown</button>}
+          <button style={{ ...btn(), ...sm }} onClick={() => tickAll(true)}>Select all shown ({actionable})</button>
+          {(nChosen > 0 || nCreate > 0) && <button style={{ ...btn(), ...sm }} onClick={() => { setChosen({}); setCreateSel({}); }}>Clear selection</button>}
           <button style={{ ...btn(true), marginLeft: 'auto' }} disabled={!(nChosen + nCreate) || saving} onClick={applySelected}>
             {saving ? 'Working…' : `✓ Apply to selected (${nChosen + nCreate})`}
           </button>
         </div>
       )}
-      <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 8 }}>{rows.length} shown · tick a row to select its top match, or click a different match to choose it · Shopify products not linked here are never changed.</div>
-      <div style={{ maxHeight: '65vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
+      <div style={hint}>{rows.length} shown · tick a row to select its top match, or click a different match to choose it · Shopify products not linked here are never changed.</div>
+    </div>
+      <div style={tableBox}>
         <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr>
             <th style={{ ...th, width: 34 }}> <input type="checkbox" style={tickBox} title="Select all shown" checked={allTicked} disabled={!actionable} onChange={e => tickAll(e.target.checked)} /></th>
@@ -433,19 +468,19 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                       <input type="radio" style={tickBox} name={`pick-${p.productId}`} checked={pick === g.variantId} onChange={() => tick(p, true, g.variantId)} />
                       <span style={{ fontWeight: pick === g.variantId ? 700 : 400 }}>{g.name}</span>
                       <span style={{ fontSize: 11, color: g.score >= 99 ? M.color.good : M.color.warn, whiteSpace: 'nowrap' }}>{g.why}{g.status !== 'ACTIVE' ? ` · ${g.status.toLowerCase()}` : ''}</span>
-                      <button style={{ ...btn(g.score >= 99), padding: '2px 8px', fontSize: 11.5, marginLeft: 'auto' }} onClick={e => { e.preventDefault(); link(p.productId, g.variantId); }}>Link</button>
+                      <button style={{ ...btn(g.score >= 99), ...sm, marginLeft: 'auto' }} onClick={e => { e.preventDefault(); link(p.productId, g.variantId); }}>Link</button>
                     </label>
                   )) : p.takenMatch ? <div style={{ fontSize: 12.5 }}>
                     <div>On the website as <b>{p.takenMatch.name}</b> <span style={{ fontSize: 11, color: M.color.muted }}>({p.takenMatch.why})</span></div>
                     <div style={{ color: M.color.warn, marginTop: 2 }}>🔗 already linked to <b>{p.takenMatch.linkedTo.model}</b></div>
-                    <button style={{ ...btn(), padding: '2px 8px', fontSize: 11.5, marginTop: 4 }} onClick={() => link(p.productId, p.takenMatch!.variantId)}>Move link here</button>
-                  </div> : <span style={{ color: M.color.faint }}>Not on the website yet {!/deleted in ERP/.test(p.model) && <button style={{ ...btn(), padding: '2px 8px', fontSize: 11.5, marginLeft: 8, color: M.color.good, borderColor: '#86efac' }} disabled={saving} onClick={() => createListings([p.productId])}>🆕 Create listing</button>}</span>}
+                    <button style={{ ...btn(), ...sm, marginTop: 4 }} onClick={() => link(p.productId, p.takenMatch!.variantId)}>Move link here</button>
+                  </div> : <span style={{ color: M.color.faint }}>Not on the website yet {!/deleted in ERP/.test(p.model) && <button style={{ ...btn(), ...sm, marginLeft: 8, color: M.color.good, borderColor: '#86efac' }} disabled={saving} onClick={() => createListings([p.productId])}>🆕 Create listing</button>}</span>}
                   {picking === p.productId && (
                     <div style={{ marginTop: 6, padding: 8, background: '#f8fafc', borderRadius: 8 }}>
                       <input autoFocus placeholder="Search website products" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ padding: 6, width: '100%', marginBottom: 6 }} />
                       {!pickList.length && <div style={{ fontSize: 12.5, color: M.color.muted, padding: '4px 2px' }}>No website product matches “{pickQ}”. {pickQ.toLowerCase() === p.brand.toLowerCase() ? `${p.brand} has no products on the website yet — use 🆕 Create listing.` : 'Try fewer words.'}</div>}
                       {pickList.map(v => { const mine = v.linkedTo?.productId === p.productId; return <div key={v.variantId} style={{ display: 'flex', gap: 8, marginBottom: 4, alignItems: 'center' }}>
-                        <button style={{ ...btn(), padding: '2px 8px', fontSize: 12 }} disabled={mine} onClick={() => link(p.productId, v.variantId)}>{mine ? 'Linked' : v.linkedTo ? 'Move here' : 'Link'}</button>
+                        <button style={{ ...btn(), ...sm }} disabled={mine} onClick={() => link(p.productId, v.variantId)}>{mine ? 'Linked' : v.linkedTo ? 'Move here' : 'Link'}</button>
                         <span style={{ fontSize: 12.5 }}>{v.name} <span style={{ color: M.color.faint }}>{[v.sku, v.barcode && `EAN ${v.barcode}`].filter(Boolean).join(' · ')}</span>
                           {v.linkedTo && !mine && <div style={{ fontSize: 11.5, color: M.color.warn }}>🔗 linked to {v.linkedTo.model}</div>}</span></div>; })}
                     </div>
@@ -453,9 +488,9 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                 </td>
                 <td style={td}>
                   {p.linked ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} title="Link this ERP product to a different website item" onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Change…</button>
-                      <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => unlink(p.productId)}>Unlink</button></div>
-                    : <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Choose…</button>}
+                      <button style={{ ...btn(), ...sm }} title="Link this ERP product to a different website item" onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Change…</button>
+                      <button style={{ ...btn(false, true), ...sm }} onClick={() => unlink(p.productId)}>Unlink</button></div>
+                    : <button style={{ ...btn(), ...sm }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Choose…</button>}
                 </td>
               </tr>
             ); })}
@@ -463,7 +498,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
         </table>
         {rows.length > 1500 && <div style={{ padding: 10, fontSize: 12.5, color: M.color.muted }}>Showing first 1500 — use the category / brand filters to narrow down.</div>}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -540,11 +575,11 @@ function RunTab({ st, ready, reload }: { st: Status; ready: boolean; reload: () 
       </div>
       <div style={card}>
         <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-          <button style={{ ...btn(show === 'changes'), padding: '5px 10px' }} onClick={() => setShow('changes')}>Changes</button>
-          <button style={{ ...btn(show === 'all'), padding: '5px 10px' }} onClick={() => setShow('all')}>Include skipped</button>
+          <button style={{ ...btn(show === 'changes'), ...sm }} onClick={() => setShow('changes')}>Changes</button>
+          <button style={{ ...btn(show === 'all'), ...sm }} onClick={() => setShow('all')}>Include skipped</button>
         </div>
         {!rows ? 'Loading…' : !shown.length ? <span style={{ color: M.color.muted }}>Nothing to change — website already matches.</span> : (
-          <div style={{ maxHeight: '60vh', overflow: 'auto', border: `1px solid ${M.color.line}`, borderRadius: 8 }}>
+          <div style={{ ...tableBox, marginBottom: 0, maxHeight: '60vh' }}>
             <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr><th style={th}>Product</th><th style={th}>What</th><th style={th}>Website now</th><th style={th}>New</th><th style={th}>Status</th><th style={th}>Why</th></tr></thead>
               <tbody>{shown.map(r => (
@@ -622,7 +657,7 @@ function HoldsTab({ reload }: { reload: () => void }) {
         <button style={btn(false, true)} disabled={!!busy || !sel.size} onClick={() => bulk('reject')}>Reject selected ({sel.size})</button>
         {busy && <div style={{ width: '100%', fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
       </div>
-      <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
+      <div style={tableBox}>
         <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr><th style={{ ...th, width: 34 }}><input type="checkbox" checked={all} onChange={() => setSel(all ? new Set() : new Set(rows.map(h => h.productId)))} /></th>
             <th style={th}>Product</th><th style={th}>Change</th><th style={th}>MRP / Cost</th><th style={th}>Why held</th><th style={th}>When</th><th style={th}></th></tr></thead>
@@ -659,8 +694,8 @@ function HoldsTab({ reload }: { reload: () => void }) {
                 })()}
               </td>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} onClick={() => { const m = newMrpOf(h); if (confirm(`Set the website price to ${rs(h.proposedPrice)}${m.fromStore ? ` and the website MRP to ${rs(m.mrp)} (from ${STORE_LABEL[h.store] ?? h.store})` : ''}?`)) act(h.productId, 'approve'); }}>Approve</button>
-                <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} onClick={() => act(h.productId, 'reject')}>Reject</button>
+                <button style={{ ...btn(true), ...sm, marginRight: 6 }} disabled={!!busy} onClick={() => { const m = newMrpOf(h); if (confirm(`Set the website price to ${rs(h.proposedPrice)}${m.fromStore ? ` and the website MRP to ${rs(m.mrp)} (from ${STORE_LABEL[h.store] ?? h.store})` : ''}?`)) act(h.productId, 'approve'); }}>Approve</button>
+                <button style={{ ...btn(false, true), ...sm }} disabled={!!busy} onClick={() => act(h.productId, 'reject')}>Reject</button>
               </td>
             </tr>); })}</tbody>
         </table>
@@ -671,6 +706,8 @@ function HoldsTab({ reload }: { reload: () => void }) {
 
 // ── New listings ──────────────────────────────────────────────────────────
 interface ListingJob { id: string; name: string; brand: string; store: string; url: string; status: string; attempts: number; error: string | null; shopifyProductId: string | null; colours: number; photos: number; updatedAt: string;
+  /** Store pages tried before this one and why each gave no listing ("Flipkart: blocked · Amazon: no photos"). */
+  history?: string | null;
   /** Prices that need the admin's OK (below cost / above MRP) before the listing is made. */
   approval?: { codes: string[]; items: string[] } | null }
 const APPROVAL_LABEL: Record<string, string> = { below_cost: 'below your cost price', above_mrp: 'above the MRP', no_price: 'missing or not clean (those variants go up at their MRP; with no MRP they are left out)' };
@@ -681,6 +718,7 @@ const codesOf = (r: { approval?: { codes: string[]; items: string[] } | null; er
       ? { codes: ['no_price'], items: [(r.error ?? '').replace(/^Not created — /, '')] } : null;
 function NewListingsTab({ shop }: { shop: string | null }) {
   const [rows, setRows] = useState<ListingJob[] | null>(null);
+  const [view, setView] = useState<'all' | 'attention' | 'working' | 'done'>('all');
   const load = () => api<ListingJob[]>('/shopify/listings').then(setRows).catch(() => undefined);
   useEffect(() => { load(); }, []);
   // While anything is still being made, check again every 10 seconds.
@@ -715,41 +753,76 @@ function NewListingsTab({ shop }: { shop: string | null }) {
   }, [rows]);
   if (!rows) return <div style={card}>Loading…</div>;
   if (!rows.length) return <div style={card}>No new listings yet. In “Link products”, products that aren’t on the website have a 🆕 Create listing button (or tick several and press “Create listings”).</div>;
-  const label: Record<string, [string, string]> = {
-    queued: ['Waiting for the scraper', M.color.brand], scraping: ['Reading the store page', M.color.brand], creating: ['Creating on Shopify', M.color.brand],
-    done: ['Live on the website', M.color.good], failed: ['Not created', M.color.bad],
-  };
   const admin = shop ? `https://admin.shopify.com/store/${shop.replace('.myshopify.com', '')}/products/` : '';
+  const working = (r: ListingJob) => ['queued', 'scraping', 'creating'].includes(r.status) && !(r.status === 'creating' && stuck(r));
+  const stuck = (r: ListingJob) => Date.now() - new Date(r.updatedAt).getTime() > 15 * 60_000;
+  const needsMe = (r: ListingJob) => r.status === 'failed' || (r.status === 'creating' && stuck(r));
+  const counts = { all: rows.length, working: rows.filter(working).length, attention: rows.filter(needsMe).length, done: rows.filter(r => r.status === 'done').length };
+  const shown = rows.filter(r => view === 'all' || (view === 'working' ? working(r) : view === 'attention' ? needsMe(r) : r.status === 'done'));
+  const status = (r: ListingJob): [string, 'good' | 'warn' | 'bad' | 'brand' | 'muted'] =>
+    r.status === 'done' ? ['Live on website', 'good']
+    : r.status === 'failed' && codesOf(r) ? ['Needs your OK', 'warn']
+    : r.status === 'failed' ? ['Not created', 'bad']
+    : r.status === 'creating' && stuck(r) ? ['Stuck', 'bad']
+    : r.status === 'queued' ? [r.history ? 'Trying next store' : 'Waiting', 'brand']
+    : r.status === 'scraping' ? [`Reading page${r.attempts > 1 ? ` (try ${r.attempts})` : ''}`, 'brand']
+    : ['Creating on Shopify', 'brand'];
+  const VIEWS: [typeof view, string][] = [['all', `All (${counts.all})`], ['attention', `Needs attention (${counts.attention})`], ['working', `Being made (${counts.working})`], ['done', `Live (${counts.done})`]];
   return (
-    <div style={card}>
-      <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 10 }}>The scraper reads each store page within a few minutes (the showroom PC within seconds when it is on). Failed ones show why — fix it (e.g. refresh the price on Market Prices) and press Try again.</div>
-      <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead><tr><th style={th}>Product</th><th style={th}>Page from</th><th style={th}>Status</th><th style={th}>Details</th><th style={th}></th></tr></thead>
-        <tbody>{rows.map(r => {
-          const [txt, color] = label[r.status] ?? [r.status, M.color.muted];
-          return (
-            <tr key={r.id}>
-              <td style={td}><b>{r.name}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{r.brand} · all colours &amp; variants of this model</div></td>
-              <td style={td}><a href={r.url} target="_blank" rel="noreferrer">{STORE_LABEL[r.store] ?? r.store}</a></td>
-              <td style={{ ...td, color, fontWeight: 700 }}>{txt}{r.status === 'scraping' && r.attempts > 1 ? ` (try ${r.attempts})` : ''}</td>
-              <td style={{ ...td, fontSize: 12.5, color: r.error && r.status !== 'done' ? M.color.bad : M.color.muted }}>
-                {r.photos ? `${r.photos} photos` : ''}{r.error ? <div>{r.status === 'done' ? 'Note: ' : ''}{r.error}</div> : null}
-              </td>
-              <td style={td}>
-                {r.status === 'done' && r.shopifyProductId && admin && <a style={{ ...btn(), padding: '4px 9px', fontSize: 12, textDecoration: 'none', marginRight: 6 }} href={admin + r.shopifyProductId.split('/').pop()} target="_blank" rel="noreferrer">Open in Shopify</a>}
-                {r.status === 'done' && <button style={{ ...btn(), padding: '4px 9px', fontSize: 12 }} title="Read the store page again and update this listing (photos, variants, prices, description)"
-                  onClick={() => { if (confirm(`Rebuild "${r.name}" from ${STORE_LABEL[r.store] ?? r.store}? Photos, variants, description and new-variant prices are read again; the same website product is updated.`)) act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' })); }}>⟳ Rebuild</button>}
-                {r.status === 'failed' && !!codesOf(r) && <button style={{ ...btn(true), padding: '4px 9px', fontSize: 12, marginRight: 6, marginBottom: 4, background: '#15803d', borderColor: '#15803d' }}
-                  title="Accept the warning and create the listing anyway" onClick={() => review(r)}>✔ Accept &amp; create</button>}
-                {(r.status === 'failed' || (r.status === 'creating' && Date.now() - new Date(r.updatedAt).getTime() > 15 * 60_000)) && <>
-                  <button style={{ ...btn(true), padding: '4px 9px', fontSize: 12, marginRight: 6 }} onClick={() => act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' }))}>Try again</button>
-                  <button style={{ ...btn(false, true), padding: '4px 9px', fontSize: 12 }} onClick={() => act(() => api(`/shopify/listings/${r.id}`, { method: 'DELETE' }))}>Remove</button>
-                </>}
-              </td>
-            </tr>);
-        })}</tbody>
-      </table>
-    </div>
+    <>
+      <div style={card}>
+        <div style={{ ...bar, marginBottom: 10 }}>
+          {VIEWS.map(([k, l]) => <button key={k} style={{ ...btn(view === k), ...sm }} onClick={() => setView(k)}>{l}</button>)}
+          <button style={{ ...btn(), ...sm, marginLeft: 'auto' }} onClick={load}>⟳ Refresh</button>
+        </div>
+        <div style={hint}>Each listing is read from the brand’s store page (Price rules). If that page can’t be used — blocked, no photos, wrong model — the next store page of the same model on Market Prices is tried by itself: Flipkart → Amazon → Reliance → Croma → brand site. A listing waits for you only when a price needs your OK or no store page works.</div>
+      </div>
+      <div style={tableBox}>
+        <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={{ ...th, minWidth: 230 }}>Product</th><th style={{ ...th, width: 150 }}>Status</th><th style={th}>Details</th><th style={{ ...th, width: 1 }}></th></tr></thead>
+          <tbody>{shown.map(r => {
+            const [txt, tone] = status(r);
+            const canAccept = r.status === 'failed' && !!codesOf(r);
+            return (
+              <tr key={r.id}>
+                <td style={td}>
+                  <div style={{ fontWeight: 700 }}>{r.name}</div>
+                  <div style={{ fontSize: 11.5, color: M.color.muted }}>{r.brand} · all colours &amp; variants</div>
+                  <div style={{ fontSize: 12, marginTop: 3 }}>From <a href={r.url} target="_blank" rel="noreferrer">{STORE_LABEL[r.store] ?? r.store} ↗</a></div>
+                </td>
+                <td style={td}>
+                  <MPill tone={tone}>{txt}</MPill>
+                  <div style={{ fontSize: 11, color: M.color.faint, marginTop: 5 }}>{when(r.updatedAt)}</div>
+                </td>
+                <td style={{ ...td, fontSize: 12.5 }}>
+                  {r.photos > 0 && <div style={{ fontWeight: 600 }}>📷 {r.photos} photos</div>}
+                  {r.status === 'failed' && r.history && !canAccept
+                    ? <div style={{ color: M.color.bad }}>
+                        <div style={{ fontWeight: 600 }}>No store page gave a listing — add another store link on Market Prices, then Try again:</div>
+                        <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{r.history.split(' · ').map((h, i) => <li key={i}>{h}</li>)}</ul>
+                      </div>
+                    : r.error && <div style={{ color: r.status === 'done' ? M.color.muted : canAccept ? M.color.warn : M.color.bad, marginTop: r.photos ? 3 : 0 }}>{r.status === 'done' ? 'Note: ' : ''}{r.error}</div>}
+                  {r.history && r.status !== 'failed' && <div style={{ fontSize: 11.5, color: M.color.faint, marginTop: 3 }}>Tried before: {r.history}</div>}
+                  {!r.error && !r.photos && working(r) && <span style={{ color: M.color.faint }}>Working on it…</span>}
+                </td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    {r.status === 'done' && r.shopifyProductId && admin && <a style={{ ...btn(), ...sm }} href={admin + r.shopifyProductId.split('/').pop()} target="_blank" rel="noreferrer">Open in Shopify ↗</a>}
+                    {r.status === 'done' && <button style={{ ...btn(), ...sm }} title="Read the store page again and update this listing (photos, variants, prices, description)"
+                      onClick={() => { if (confirm(`Rebuild "${r.name}"? Photos, variants, description and new-variant prices are read again; the same website product is updated.`)) act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' })); }}>⟳ Rebuild</button>}
+                    {canAccept && <button style={{ ...btn(true), ...sm, ...ok }} title="Accept the warning and create the listing anyway" onClick={() => review(r)}>✔ Accept &amp; create</button>}
+                    {needsMe(r) && <>
+                      <button style={{ ...btn(!canAccept), ...sm }} title="Start again from the first store page" onClick={() => act(() => api(`/shopify/listings/${r.id}/retry`, { method: 'POST' }))}>Try again</button>
+                      <button style={{ ...btn(false, true), ...sm }} onClick={() => { if (confirm(`Remove "${r.name}" from this list? Nothing on the website changes.`)) act(() => api(`/shopify/listings/${r.id}`, { method: 'DELETE' })); }}>Remove</button>
+                    </>}
+                  </div>
+                </td>
+              </tr>);
+          })}</tbody>
+        </table>
+        {!shown.length && <div style={{ padding: 16, ...hint }}>Nothing here.</div>}
+      </div>
+    </>
   );
 }
 
@@ -842,18 +915,18 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
         </div>
         {busy && <div style={{ marginTop: 8, fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
         {data && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
-          <button style={{ ...btn(type === 'all'), padding: '5px 10px', fontSize: 12 }} onClick={() => setType('all')}>All ({total})</button>
+          <button style={{ ...btn(type === 'all'), ...sm }} onClick={() => setType('all')}>All ({total})</button>
           {Object.entries(STOCK_VIEWS).map(([k, v]) => { const n = data.rows.filter(v.test).length; return n ? <button key={k} title={v.hint}
-            style={{ ...btn(type === k), padding: '5px 10px', fontSize: 12, borderColor: type === k ? undefined : (k === 'web_more' ? '#fca5a5' : '#fcd34d') }} onClick={() => setType(k)}>{v.label} ({n})</button> : null; })}
-          {MM_ORDER.filter(k => data.counts[k]).map(k => <button key={k} style={{ ...btn(type === k), padding: '5px 10px', fontSize: 12 }} onClick={() => setType(k)}>{MM[k].label} ({data.counts[k]})</button>)}
-          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ marginLeft: 'auto', padding: '6px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, minWidth: 200 }} />
+            style={{ ...btn(type === k), ...sm, borderColor: type === k ? undefined : (k === 'web_more' ? '#fca5a5' : '#fcd34d') }} onClick={() => setType(k)}>{v.label} ({n})</button> : null; })}
+          {MM_ORDER.filter(k => data.counts[k]).map(k => <button key={k} style={{ ...btn(type === k), ...sm }} onClick={() => setType(k)}>{MM[k].label} ({data.counts[k]})</button>)}
+          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...field, marginLeft: 'auto', minWidth: 240, maxWidth: 320 }} />
         </div>}
       </div>
       {picking && <ErpPicker row={picking} onClose={() => setPicking(null)}
         onPick={(p) => { const r = picking; setPicking(null); act('Linking…', () => api(`/shopify/links/${p.id}`, { method: 'PUT', body: JSON.stringify({ variantId: r.variantId }) })); }} />}
       {data && STOCK_VIEWS[type] && <div style={{ ...card, padding: '10px 16px', fontSize: 13 }}>{STOCK_VIEWS[type].hint}</div>}
       {data && !total && <div style={card}>✅ Everything matches — every linked product shows the same stock on the website as in the inventory.</div>}
-      {data && total > 0 && <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
+      {data && total > 0 && <div style={tableBox}>
         <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr><th style={{ ...th, width: 34 }}>{visibleStock.length > 0 && <input type="checkbox" title="Select all stock rows shown" checked={allTicked}
             onChange={() => setSel(prev => { const n = new Set(prev); if (allTicked) visibleStock.forEach(id => n.delete(id)); else visibleStock.forEach(id => n.add(id)); return n; })} />}</th><th style={th}>Problem</th><th style={th}>Inventory (ERP)</th><th style={th}>Website (Shopify)</th><th style={th}>Stock ERP / web</th><th style={th}>Details</th><th style={th}></th></tr></thead>
@@ -868,23 +941,23 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
               <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.erpStock ?? '—'} / {r.websiteQty ?? '—'}{r.target != null && <div style={{ fontSize: 11.5, color: M.color.muted }}>should be {r.target}</div>}</td>
               <td style={{ ...td, fontSize: 12.5 }}>{r.detail}</td>
               <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                {r.type === 'stock' && r.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
+                {r.type === 'stock' && r.productId && <button style={{ ...btn(true), ...sm }} disabled={!!busy}
                   onClick={() => act('Fixing…', () => api('/shopify/mismatches/fix-stock', { method: 'POST', body: JSON.stringify({ productIds: [r.productId] }) }))}>Fix → {r.target}</button>}
-                {r.type === 'website_only' && r.suggestion?.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12 }} disabled={!!busy} title={r.suggestion.why}
+                {r.type === 'website_only' && r.suggestion?.productId && <button style={{ ...btn(true), ...sm }} disabled={!!busy} title={r.suggestion.why}
                   onClick={() => { if (confirm(`Attach website "${r.websiteName}" to inventory product "${r.suggestion!.model}"?`)) act('Linking…', () => api(`/shopify/links/${r.suggestion!.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.variantId }) })); }}>Link to {r.suggestion.model}</button>}
-                {r.type === 'website_only' && r.variantId && <button style={{ ...btn(), padding: '4px 10px', fontSize: 12, marginLeft: 6 }} disabled={!!busy}
+                {r.type === 'website_only' && r.variantId && <button style={{ ...btn(), ...sm, marginLeft: 6 }} disabled={!!busy}
                   title="Search the inventory by product name or EAN and link the right one" onClick={() => setPicking(r)}>{r.suggestion ? 'Wrong match? Choose…' : 'Choose product…'}</button>}
-                {r.type === 'erp_only' && r.productId && r.suggestion?.variantId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy} title={r.suggestion.why}
+                {r.type === 'erp_only' && r.productId && r.suggestion?.variantId && <button style={{ ...btn(true), ...sm, marginRight: 6 }} disabled={!!busy} title={r.suggestion.why}
                   onClick={() => { if (confirm(`Attach "${r.model}" to website "${r.suggestion!.name}"?`)) act('Linking…', () => api(`/shopify/links/${r.productId}`, { method: 'PUT', body: JSON.stringify({ variantId: r.suggestion!.variantId }) })); }}>Link</button>}
-                {(r.type === 'erp_only' || r.type === 'variant_missing') && r.productId && <button style={{ ...btn(), padding: '4px 10px', fontSize: 12 }} disabled={!!busy}
+                {(r.type === 'erp_only' || r.type === 'variant_missing') && r.productId && <button style={{ ...btn(), ...sm }} disabled={!!busy}
                   onClick={() => act('Requesting listing…', () => api('/shopify/listings', { method: 'POST', body: JSON.stringify({ productIds: [r.productId] }) }))}>Create listing</button>}
-                {r.type === 'check_link' && r.productId && <button style={{ ...btn(true), padding: '4px 10px', fontSize: 12, marginRight: 6 }} disabled={!!busy}
+                {r.type === 'check_link' && r.productId && <button style={{ ...btn(true), ...sm, marginRight: 6 }} disabled={!!busy}
                   title="You checked it: the link is right. It won't be flagged again unless the product is linked to another website item."
                   onClick={() => { if (confirm(`"${r.model}" ↔ website "${r.websiteVariant ? `${r.websiteVariant}` : r.websiteName}" is the right product?\n\nIt won't be flagged again (unless the link is changed).`)) act('Saving…', () => api(`/shopify/links/${r.productId}/verify`, { method: 'POST', body: JSON.stringify({ ok: true }) })); }}>✓ Link is correct</button>}
-                {(r.type === 'variant_missing' || r.type === 'check_link') && r.productId && <button style={{ ...btn(false, true), padding: '4px 10px', fontSize: 12, marginLeft: 6 }} disabled={!!busy}
+                {(r.type === 'variant_missing' || r.type === 'check_link') && r.productId && <button style={{ ...btn(false, true), ...sm, marginLeft: 6 }} disabled={!!busy}
                   onClick={() => { if (confirm(`Remove the link of "${r.model}"?`)) act('Unlinking…', () => api(`/shopify/links/${r.productId}`, { method: 'DELETE' })); }}>Unlink</button>}
                 {(r.type === 'not_tracked' || r.type === 'not_at_location' || r.type.startsWith('price_') || (r.type === 'website_only' && !r.suggestion)) && admin(r) &&
-                  <a href={admin(r)!} target="_blank" rel="noreferrer" style={{ ...btn(), padding: '4px 10px', fontSize: 12, textDecoration: 'none', display: 'inline-block' }}>Open in Shopify</a>}
+                  <a href={admin(r)!} target="_blank" rel="noreferrer" style={{ ...btn(), ...sm, textDecoration: 'none', display: 'inline-block' }}>Open in Shopify</a>}
               </td>
             </tr>))}</tbody>
         </table>
@@ -922,7 +995,7 @@ function ErpPicker({ row, onClose, onPick }: { row: Mismatch; onClose: () => voi
           {!loading && list?.map(p => (
             <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px', borderBottom: `1px solid ${M.color.line}` }}>
               <div style={{ flex: 1 }}><b>{p.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{[p.brand, p.category?.name, p.ean && `EAN ${p.ean}`].filter(Boolean).join(' · ')}</div></div>
-              <button style={{ ...btn(true), padding: '4px 12px', fontSize: 12 }}
+              <button style={{ ...btn(true), ...sm }}
                 onClick={() => { if (confirm(`Link website "${row.websiteName}" to inventory "${p.model}"?\n\nIf "${p.model}" is already linked to another website item, that link is replaced.`)) onPick(p); }}>Link</button>
             </div>))}
         </div>
@@ -975,7 +1048,7 @@ function HistoryTab() {
   useEffect(() => { const t = setTimeout(load, qtext ? 350 : 0); return () => clearTimeout(t); }, [kind, status, qtext, day, who]);
   useEffect(() => { const t = setInterval(() => { if (!day) load(); }, 60_000); return () => clearInterval(t); }, [kind, status, qtext, day, who]);
   const n = (k: string, s: string) => today.filter(t => t.kind === k && t.status === s).reduce((a, t) => a + t.n, 0);
-  const sel: React.CSSProperties = { padding: '7px 10px', border: `1px solid ${M.color.line}`, borderRadius: 8, fontSize: 13, background: '#fff' };
+  const sel = field;
   // ↑ green when the figure went up, ↓ red when it went down; failed / held say so instead.
   const change = (r: HistRow) => {
     const unit = r.kind === 'stock' ? (n: number) => `${n} unit${n === 1 ? '' : 's'}` : (n: number) => rs(n);
@@ -1013,13 +1086,13 @@ function HistoryTab() {
           <select style={sel} value={status} onChange={e => setStatus(e.target.value)}><option value="">Done on the website</option><option value="failed">Failed (not done)</option></select>
           <select style={sel} value={who} onChange={e => setWho(e.target.value)}><option value="">Done by ERP & on Shopify</option><option value="erp">Done by the ERP</option><option value="manual">Changed by hand on Shopify</option><option value="order">Website orders</option></select>
           <input type="date" style={sel} value={day} onChange={e => setDay(e.target.value)} title="One day only" />
-          {day && <button style={{ ...btn(), padding: '6px 10px', fontSize: 12 }} onClick={() => setDay('')}>All days</button>}
-          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...sel, minWidth: 220, flex: '1 1 220px' }} />
+          {day && <button style={{ ...btn(), ...sm }} onClick={() => setDay('')}>All days</button>}
+          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...sel, minWidth: 220, maxWidth: 'none', flex: '1 1 220px' }} />
           <button style={btn()} disabled={loading} onClick={load}>⟳</button>
         </div>
       </div>
       {!rows ? <div style={card}>Loading…</div> : !rows.length ? <div style={card}>No changes on the website {day ? 'on this day' : 'yet'}{kind || status || qtext ? ' for this filter' : ''}.</div> :
-        <div style={{ ...card, padding: 0, overflow: 'auto', maxHeight: '72vh' }}>
+        <div style={tableBox}>
           <table className="m-cards" style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><th style={th}>When</th><th style={th}>Product</th><th style={th}>Change</th><th style={th}>Why / started by</th></tr></thead>
             <tbody>{rows.map(r => (
