@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { cacheGet, cacheSet } from '../lib/deviceCache';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
 import { ourPriceOf } from './ourPrice';
 
@@ -83,9 +84,11 @@ const btn = (primary = false): React.CSSProperties => ({
   border: primary ? 'none' : `1px solid ${M.color.line}`, background: primary ? M.color.brand : '#fff', color: primary ? '#fff' : M.color.ink,
 });
 
-// Last list seen this session: opening the tab again shows it at once while a
-// fresh copy loads behind it (the list is large, so it is kept in memory only).
+// Last list seen: opening the tab again shows it at once while a fresh copy loads behind it.
+// Kept in memory for this session and on the device (IndexedDB) for the next visit, so the
+// screen paints instantly on the web and in the app instead of waiting for the server.
 let memo: { items: Item[]; status: Status; run: RunStatus | null } | null = null;
+const DEVICE_KEY = (uid: string) => `market-prices:${uid}`;
 
 // ── Page ────────────────────────────────────────────────────────────────────
 export default function MarketPrices() {
@@ -123,20 +126,41 @@ export default function MarketPrices() {
   const running = !!run?.run && run.run.status !== 'completed';
   const busy = (status?.requested ?? 0) + (running ? 1 : 0);
 
+  const uid = user?.id ?? '';
+  const recheck = useRef<ReturnType<typeof setTimeout> | null>(null);
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
+    // The scraper's status comes from GitHub: shown when it arrives, never holding up the list.
+    api<RunStatus>('/price-watch/run-status').then(r => { setRun(r); if (memo) memo.run = r; }).catch(() => undefined);
     try {
-      const [d, r] = await Promise.all([
-        api<{ items: Item[]; status: Status }>('/price-watch/items'),
-        api<RunStatus>('/price-watch/run-status').catch(() => null),
-      ]);
-      setItems(d.items); setStatus(d.status); setRun(r); setErr('');
-      memo = { items: d.items, status: d.status, run: r };
+      const d = await api<{ items: Item[]; status: Status; builtAt?: string }>('/price-watch/items');
+      setItems(d.items); setStatus(d.status); setErr('');
+      memo = { items: d.items, status: d.status, run: memo?.run ?? null };
+      if (uid) cacheSet(DEVICE_KEY(uid), { items: d.items, status: d.status, at: Date.now() });
+      // The server answered with an older copy while it makes a new one: ask again shortly.
+      const age = d.builtAt ? Date.now() - new Date(d.builtAt).getTime() : 0;
+      if (recheck.current) clearTimeout(recheck.current);
+      if (age > 60_000) recheck.current = setTimeout(() => { if (!document.hidden) load(true); }, 8000);
     } catch (e: any) { if (!silent) setErr(e?.message || 'Could not load'); }
     finally { setLoading(false); }
-  }, []);
+  }, [uid]);
 
-  useEffect(() => { if (isAdmin) load(!!memo); }, [isAdmin, load]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    let gone = false;
+    (async () => {
+      // Nothing in memory yet (first open since the app started): paint the device copy at once.
+      if (!memo && uid) {
+        const saved = await cacheGet<{ items: Item[]; status: Status }>(DEVICE_KEY(uid));
+        if (!gone && saved?.items?.length && !memo) {
+          setItems(saved.items); setStatus(saved.status); setLoading(false);
+          memo = { items: saved.items, status: saved.status, run: null };
+        }
+      }
+      if (!gone) load(!!memo);
+    })();
+    return () => { gone = true; if (recheck.current) clearTimeout(recheck.current); };
+  }, [isAdmin, load, uid]);
 
   // The agent saves in another tab — poll so results appear here as they land.
   const busyRef = useRef(busy); busyRef.current = busy;

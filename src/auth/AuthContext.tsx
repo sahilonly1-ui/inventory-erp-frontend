@@ -4,6 +4,7 @@ import {
   cancelProactiveRefresh, warmUpServer, onAppResume, clearSessionEndReason,
 } from '../api/client';
 import type { User } from '../api/types';
+import { cacheClear } from '../lib/deviceCache';
 
 interface AuthCtx {
   user: User | null;
@@ -100,6 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(null);
     setRefreshToken(null);
     setUser(null);
+    cacheClear();   // screen copies kept on this device (Market Prices) go with the session
   };
 
   return <Ctx.Provider value={{ user, loading, login, logout }}>{children}</Ctx.Provider>;
