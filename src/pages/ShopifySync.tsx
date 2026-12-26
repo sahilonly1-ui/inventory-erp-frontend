@@ -9,7 +9,7 @@ import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
 //   3. a dry run has been checked, and
 //   4. the switch is set to Live.
 
-type Tab = 'setup' | 'link' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch' | 'history';
+type Tab = 'setup' | 'link' | 'site' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch' | 'history';
 const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
 
 interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number }
@@ -61,6 +61,7 @@ let statusCache: Status | null = null;
 const TAB_INFO: Record<Tab, [string, string]> = {
   setup: ['Store & sync', 'Connect the store, choose the stock location, set the safety limits and switch the sync on.'],
   link: ['Link products', 'Each ERP product is tied to its website variant. Only linked products are ever changed on the website. ⛓ Chain on a row shows the whole path its stock and price follow, and lets you fix any step.'],
+  site: ['Website products', 'Every product and variant on itecharena.com, and the ERP product each one is linked to. Items not linked are never changed by the sync — link them here.'],
   rules: ['Price rules', 'Which store’s price the website follows, brand by brand.'],
   run: ['Dry run & log', 'See what the sync would change before it does, and what it changed last time.'],
   holds: ['Price approvals', 'Price drops that need your OK before they reach the website.'],
@@ -98,7 +99,7 @@ export default function ShopifySync() {
 
   const s = st?.settings;
   const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
-  const tabs: [Tab, string][] = [['link', `Link products${st ? ` (${st.linked})` : ''}`], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
+  const tabs: [Tab, string][] = [['link', `Link products${st ? ` (${st.linked})` : ''}`], ['site', 'Website products'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
   const settingsTabs: [Tab, string][] = [['setup', 'Store & sync'], ['rules', 'Price rules'], ['run', 'Dry run & log']];
   const inSettings = settingsTabs.some(([k]) => k === tab);
 
@@ -136,6 +137,7 @@ export default function ShopifySync() {
 
       {st && tab === 'setup' && <Setup st={st} busy={busy} saveSettings={saveSettings} ready={ready} />}
       {st && tab === 'link' && <LinkTab enabled={!!s?.shop} onChange={load} />}
+      {st && tab === 'site' && <WebsiteTab enabled={!!s?.shop} onChange={load} />}
       {st && tab === 'rules' && <RulesTab />}
       {st && tab === 'run' && <RunTab st={st} ready={ready} reload={load} />}
       {st && tab === 'holds' && <HoldsTab reload={load} />}
@@ -236,7 +238,9 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
 }
 
 // ── Linking ───────────────────────────────────────────────────────────────
-type LinkData = { products: Cand[]; variants: { variantId: string; name: string; sku: string | null; vendor: string | null; status: string; barcode?: string | null; linkedTo?: { productId: string; model: string } | null }[]; shopifyReadAt?: number };
+interface SiteVariant { variantId: string; name: string; sku: string | null; vendor: string | null; status: string; barcode?: string | null; linkedTo?: { productId: string; model: string } | null;
+  productId?: string; product?: string; price?: number | null; available?: number | null; adminUrl?: string; extras?: { productId: string; model: string }[] }
+type LinkData = { products: Cand[]; variants: SiteVariant[]; shopifyReadAt?: number };
 // Kept while the page is open, so switching tabs shows the list at once (refreshed quietly behind).
 let linkCache: LinkData | null = null;
 
@@ -1306,5 +1310,111 @@ function ChainPanel({ productId, onChanged, onClose, onChangeLink, onRemoveExtra
         </div>
       </div>
     </div>
+  );
+}
+
+
+// ── Website products: the Shopify side ─────────────────────────────────────
+// Every website product / variant and the ERP product behind it (or none).
+function WebsiteTab({ enabled, onChange }: { enabled: boolean; onChange: () => void }) {
+  const [data, setData] = useState<LinkData | null>(linkCache);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'all' | 'no' | 'yes'>('no');
+  const [status, setStatus] = useState('ACTIVE');
+  const [qtext, setQtext] = useState('');
+  const [picking, setPicking] = useState<SiteVariant | null>(null);
+  const [chainOf, setChainOf] = useState<string | null>(null);
+  const load = (fresh = false) => {
+    setBusy(true);
+    return api<LinkData>(`/shopify/candidates${fresh ? '?fresh=1' : ''}`, {}, true, 120_000)
+      .then(d => { linkCache = d; setData(d); setErr(''); })
+      .catch(e => { if (!data) setErr(e?.message || 'Could not load'); else alert(e?.message || 'Could not refresh'); })
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => { if (enabled) load(); }, [enabled]);
+  if (!enabled) return <div style={card}>Choose the store in Settings first.</div>;
+  if (err) return <div style={{ ...card, color: M.color.bad }}>{err} <button style={{ ...btn(), ...sm, marginLeft: 10 }} onClick={() => load()}>⟳ Try again</button></div>;
+  if (!data) return <div style={card}>Reading products from Shopify…</div>;
+
+  const isLinked = (v: SiteVariant) => !!v.linkedTo;
+  const byStatus = data.variants.filter(v => !status || v.status === status);
+  const counts = { all: byStatus.length, yes: byStatus.filter(isLinked).length, no: byStatus.filter(v => !isLinked(v)).length };
+  const words = qtext.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = byStatus.filter(v => (view === 'all' || (view === 'yes') === isLinked(v))
+    && words.every(w => [v.name, v.sku, v.barcode, v.linkedTo?.model, v.vendor].filter(Boolean).join(' ').toLowerCase().includes(w)));
+  // grouped by website product, products with unlinked variants first
+  const groups = new Map<string, SiteVariant[]>();
+  for (const v of rows) groups.set(v.productId ?? v.name, [...(groups.get(v.productId ?? v.name) ?? []), v]);
+  const ordered = [...groups.values()].sort((a, b) => Number(a.every(isLinked)) - Number(b.every(isLinked)) || String(a[0].product ?? a[0].name).localeCompare(String(b[0].product ?? b[0].name)));
+  const VIEWS: [typeof view, string][] = [['no', `Not linked (${counts.no})`], ['yes', `Linked to ERP (${counts.yes})`], ['all', `All (${counts.all})`]];
+  const variantTitle = (v: SiteVariant) => (v.product && v.name.startsWith(`${v.product} - `) ? v.name.slice(v.product.length + 3) : v.name);
+  const linkTo = async (v: SiteVariant, p: { id: string; model: string }) => {
+    setPicking(null);
+    try { await api(`/shopify/links/${p.id}`, { method: 'PUT', body: JSON.stringify({ variantId: v.variantId }) }); await load(); onChange(); }
+    catch (e: any) { alert(e?.message || 'Could not link'); }
+  };
+  const unlink = async (v: SiteVariant) => {
+    if (!v.linkedTo || !confirm(`Unlink "${v.name}" from "${v.linkedTo.model}"? The website item will no longer be changed by the sync.`)) return;
+    try { await api(`/shopify/links/${v.linkedTo.productId}`, { method: 'DELETE' }); await load(); onChange(); }
+    catch (e: any) { alert(e?.message || 'Could not unlink'); }
+  };
+  return (
+    <>
+      <div style={card}>
+        <div style={{ ...bar, marginBottom: 10 }}>
+          {VIEWS.map(([k, l]) => <button key={k} style={{ ...btn(view === k), ...sm }} onClick={() => setView(k)}>{l}</button>)}
+          <select value={status} onChange={e => setStatus(e.target.value)} style={field}>
+            <option value="ACTIVE">Active on the website</option><option value="DRAFT">Draft</option><option value="ARCHIVED">Archived</option><option value="">Any status</option>
+          </select>
+          <input placeholder="Search name / SKU / EAN / ERP product" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...field, minWidth: 240, maxWidth: 320 }} />
+          <button style={{ ...btn(), ...sm, marginLeft: 'auto' }} disabled={busy} onClick={() => load(true)}>{busy ? 'Reading…' : '⟳ Refresh from Shopify'}</button>
+        </div>
+        <div style={hint}>{rows.length} variant(s) in {ordered.length} website product(s) · not linked = the sync never changes its stock or price · link it to the ERP product it is, or leave it (e.g. a product you don’t stock).</div>
+      </div>
+      <div style={tableBox}>
+        <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={{ ...th, minWidth: 260 }}>Website product / variant</th><th style={th}>Price</th><th style={th}>Stock</th><th style={{ ...th, minWidth: 240 }}>ERP product</th><th style={{ ...th, width: 1 }}></th></tr></thead>
+          <tbody>{ordered.slice(0, 600).map(g => (
+            <Fragment key={g[0].productId ?? g[0].name}>
+              <tr><td colSpan={5} style={{ ...td, background: '#f8fafc', fontWeight: 800, fontSize: 13 }}>
+                {g[0].product ?? g[0].name}
+                <span style={{ fontWeight: 500, color: M.color.muted, marginLeft: 8 }}>{g.filter(isLinked).length}/{g.length} linked{g[0].status !== 'ACTIVE' ? ` · ${g[0].status.toLowerCase()}` : ''}</span>
+                {g[0].adminUrl && <a href={g[0].adminUrl.replace(/\/variants\/\d+$/, '')} target="_blank" rel="noreferrer" style={{ fontWeight: 500, fontSize: 12, marginLeft: 10 }}>Shopify ↗</a>}
+              </td></tr>
+              {g.map(v => (
+                <Fragment key={v.variantId}>
+                  <tr>
+                    <td style={td}><div style={{ fontWeight: 600 }}>{variantTitle(v)}</div>
+                      <div style={{ fontSize: 11.5, color: M.color.muted }}>{[v.sku && `SKU ${v.sku}`, v.barcode && `EAN ${v.barcode}`].filter(Boolean).join(' · ') || 'no SKU / EAN'}</div></td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}>{rs(v.price ?? null)}</td>
+                    <td style={td}>{v.available ?? '—'}</td>
+                    <td style={td}>{v.linkedTo
+                      ? <><div><MPill tone="good">Linked</MPill> <b style={{ marginLeft: 4 }}>{v.linkedTo.model}</b></div>
+                          {!!v.extras?.length && <div style={{ fontSize: 11.5, color: M.color.muted, marginTop: 3 }}>➕ stock also from {v.extras.map(e => e.model).join(', ')}</div>}</>
+                      : <MPill tone="warn">Not linked</MPill>}</td>
+                    <td style={{ ...td, whiteSpace: 'nowrap' }}><div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      {v.linkedTo ? <>
+                        <button style={{ ...btn(chainOf === v.variantId), ...sm }} onClick={() => setChainOf(chainOf === v.variantId ? null : v.variantId)}>⛓ Chain</button>
+                        <button style={{ ...btn(), ...sm }} onClick={() => setPicking(v)}>Change…</button>
+                        <button style={{ ...btn(false, true), ...sm }} onClick={() => unlink(v)}>Unlink</button>
+                      </> : <button style={{ ...btn(true), ...sm }} onClick={() => setPicking(v)}>Link to ERP product…</button>}
+                      {v.adminUrl && <a style={{ ...btn(), ...sm }} href={v.adminUrl} target="_blank" rel="noreferrer">↗</a>}
+                    </div></td>
+                  </tr>
+                  {chainOf === v.variantId && v.linkedTo && <tr><td colSpan={5} style={{ ...td, background: '#f8fafc', padding: 12 }}>
+                    <ChainPanel productId={v.linkedTo.productId} onChanged={() => { load(); onChange(); }} onClose={() => setChainOf(null)}
+                      onChangeLink={() => setPicking(v)} onRemoveExtra={() => undefined} />
+                  </td></tr>}
+                </Fragment>))}
+            </Fragment>))}
+          </tbody>
+        </table>
+        {ordered.length > 600 && <div style={{ padding: 10, ...hint }}>Showing the first 600 website products — search to narrow down.</div>}
+        {!rows.length && <div style={{ padding: 16, ...hint }}>{view === 'no' ? '✅ Every website item here is linked to an ERP product.' : 'Nothing here.'}</div>}
+      </div>
+      {picking && <ErpPicker row={{ websiteName: picking.product ?? picking.name, websiteVariant: variantTitle(picking), websiteBarcode: picking.barcode ?? null, suggestion: null } as any}
+        onClose={() => setPicking(null)} onPick={p => linkTo(picking, p)} />}
+    </>
   );
 }
