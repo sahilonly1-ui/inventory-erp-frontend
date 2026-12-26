@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
@@ -59,8 +59,8 @@ const td: React.CSSProperties = { padding: '8px 10px', fontSize: 13, borderBotto
 let statusCache: Status | null = null;
 
 const TAB_INFO: Record<Tab, [string, string]> = {
-  setup: ['Setup', 'Connect the store, choose the stock location, set the safety limits and switch the sync on.'],
-  link: ['Link products', 'Each ERP product is tied to its website variant. Only linked products are ever changed on the website.'],
+  setup: ['Store & sync', 'Connect the store, choose the stock location, set the safety limits and switch the sync on.'],
+  link: ['Link products', 'Each ERP product is tied to its website variant. Only linked products are ever changed on the website. ⛓ Chain on a row shows the whole path its stock and price follow, and lets you fix any step.'],
   rules: ['Price rules', 'Which store’s price the website follows, brand by brand.'],
   run: ['Dry run & log', 'See what the sync would change before it does, and what it changed last time.'],
   holds: ['Price approvals', 'Price drops that need your OK before they reach the website.'],
@@ -73,7 +73,9 @@ export default function ShopifySync() {
   const { user } = useAuth();
   const isAdmin = (user?.permissions ?? []).includes('*');
   const isPhone = useIsPhone();
-  const [tab, setTab] = useState<Tab>('setup');
+  const [tab, setTabRaw] = useState<Tab>('link');
+  const [lastMain, setLastMain] = useState<Tab>('link');   // where ← Back from Settings goes
+  const setTab = (t: Tab) => { if (!['setup', 'rules', 'run'].includes(t)) setLastMain(t); setTabRaw(t); };
   const [st, setStRaw] = useState<Status | null>(statusCache);
   const setSt = (x: Status) => { statusCache = x; setStRaw(x); };
   const [err, setErr] = useState('');
@@ -81,6 +83,8 @@ export default function ShopifySync() {
 
   const load = () => api<Status>('/shopify/status').then(s => { setSt(s); setErr(''); }).catch(e => setErr(e?.message || 'Could not load'));
   useEffect(() => { if (isAdmin) load(); }, [isAdmin]);
+  // Nothing set up yet: open Settings first.
+  useEffect(() => { if (st && !(st.settings.shop && st.settings.locationId)) setTabRaw('setup'); }, [!!st]);
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     setBusy(label);
@@ -94,7 +98,9 @@ export default function ShopifySync() {
 
   const s = st?.settings;
   const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
-  const tabs: [Tab, string][] = [['setup', '1 · Setup'], ['link', `2 · Link products${st ? ` (${st.linked})` : ''}`], ['rules', '3 · Price rules'], ['run', '4 · Dry run & log'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
+  const tabs: [Tab, string][] = [['link', `Link products${st ? ` (${st.linked})` : ''}`], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
+  const settingsTabs: [Tab, string][] = [['setup', 'Store & sync'], ['rules', 'Price rules'], ['run', 'Dry run & log']];
+  const inSettings = settingsTabs.some(([k]) => k === tab);
 
   return (
     <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, width: '100%', boxSizing: 'border-box', margin: '0 auto' }}>
@@ -106,11 +112,17 @@ export default function ShopifySync() {
         {s && (s.mode === 'live'
           ? <MPill tone="good">● LIVE — syncing automatically</MPill>
           : <MPill tone="muted">○ OFF — nothing changes on the website</MPill>)}
+        <button title="Settings: store, location, safety limits, price rules, dry run" aria-label="Settings" onClick={() => setTab(inSettings ? lastMain : 'setup')}
+          style={{ ...btn(inSettings), width: 40, height: 40, padding: 0, fontSize: 19, borderRadius: 10, flex: '0 0 auto' }}>⚙</button>
       </div>
       {err && <div style={{ ...card, background: M.color.badBg, color: M.color.bad }}>{err}</div>}
 
+      {inSettings && <div style={{ ...bar, marginBottom: 10 }}>
+        <button style={{ ...btn(), ...sm }} onClick={() => setTab(lastMain)}>← Back</button>
+        <span style={{ fontSize: 15, fontWeight: 800, color: M.color.ink }}>⚙ Settings</span>
+      </div>}
       <div role="tablist" style={{ display: 'flex', gap: 2, flexWrap: 'wrap', marginBottom: 16, borderBottom: `1px solid ${M.color.line}` }}>
-        {tabs.map(([k, l]) => (
+        {(inSettings ? settingsTabs : tabs).map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} style={{
             padding: '10px 14px', fontSize: 13.5, fontWeight: tab === k ? 800 : 600, cursor: 'pointer', whiteSpace: 'nowrap',
             background: 'transparent', border: 'none', borderBottom: `3px solid ${tab === k ? M.color.brand : 'transparent'}`, marginBottom: -1,
@@ -235,6 +247,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'todo' | 'exact' | 'linked' | 'check' | 'all'>('todo');
   const [adding, setAdding] = useState<string | null>(null);   // product being added to a website product as a new variant
+  const [chainOf, setChainOf] = useState<string | null>(null);  // product whose chain is open
   const [cat, setCat] = useState('');
   const [brand, setBrand] = useState('');
   const [qtext, setQtext] = useState('');
@@ -481,7 +494,8 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
             {rows.slice(0, 1500).map(p => {
               const pick = chosen[p.productId];
               return (
-              <tr key={p.productId} style={{ background: pick ? '#f5f9ff' : undefined }}>
+              <Fragment key={p.productId}>
+              <tr style={{ background: pick ? '#f5f9ff' : undefined }}>
                 <td style={td}>
                   {!p.linked && p.suggestions.length > 0 && <input type="checkbox" style={tickBox} checked={!!pick} onChange={e => tick(p, e.target.checked)} />}
                   {!p.linked && !p.alsoIn && !p.suggestions.length && !/deleted in ERP/.test(p.model) && <input type="checkbox" style={tickBox} title="Select for a new website listing" checked={!!createSel[p.productId]}
@@ -541,6 +555,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                   )}
                 </td>
                 <td style={td}>
+                  <button style={{ ...btn(chainOf === p.productId), ...sm, marginBottom: 6 }} title="See the whole chain: ERP → website → Market Prices → store page → price" onClick={() => setChainOf(chainOf === p.productId ? null : p.productId)}>⛓ Chain</button>
                   {p.linked ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {p.linked.check && <button style={{ ...btn(true), ...sm, ...ok }} title="Same product — don't flag this link again" onClick={() => verify(p)}>✓ Link is correct</button>}
                       <button style={{ ...btn(), ...sm }} title="Link this ERP product to a different website item" onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Change…</button>
@@ -549,6 +564,11 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
                     : <button style={{ ...btn(), ...sm }} onClick={() => { setPicking(picking === p.productId ? null : p.productId); setPickQ(p.brand); }}>Choose…</button>}
                 </td>
               </tr>
+              {chainOf === p.productId && <tr><td colSpan={5} style={{ ...td, background: '#f8fafc', padding: 12 }}>
+                <ChainPanel productId={p.productId} onChanged={() => { onChange(); load(); }} onClose={() => setChainOf(null)}
+                  onChangeLink={() => { setPicking(p.productId); setPickQ(p.brand); }} onRemoveExtra={() => removeStock(p.productId)} />
+              </td></tr>}
+              </Fragment>
             ); })}
           </tbody>
         </table>
@@ -1166,6 +1186,125 @@ function HistoryTab() {
           </table>
           {more && <div style={{ padding: 12, textAlign: 'center' }}><button style={btn()} disabled={loading} onClick={loadMore}>Load older changes</button></div>}
         </div>}
+    </div>
+  );
+}
+
+// ── Chain: everything that decides what the website shows for one product ─────
+interface Chain {
+  erp: { id: string; model: string; brand: string; ean: string; mrp: number | null; cost: number | null; stock: number; deleted: boolean };
+  asExtra: { variantId: string; mainId: string | null; mainModel: string | null } | null;
+  extras: { id: string; model: string; ean: string; stock: number }[];
+  websiteStockTarget: number | null;
+  website: null | { variantId: string; name: string; missing: boolean; price: number | null; compareAt: number | null; available: number | null; status: string | null; sku: string | null; barcode: string | null; adminUrl: string | null; websiteUrl: string | null; verified: boolean; syncStock: boolean | null; syncPrice: boolean | null };
+  item: null | { id: string; name: string; active: boolean; dismissed: boolean; members: { id: string; model: string; me: boolean }[] };
+  rule: { store: string } | null; stores: string[];
+  pages: { store: string; url: string | null; notListed: boolean }[];
+  reading: null | { status: string; price: number | null; mrp: number | null; inStock: boolean | null; title: string | null; fetchedAt: string; url: string | null };
+  hold: null | { price: number; status: string; reason: string };
+  next: { action: string; text: string }; maxAgeHours: number;
+}
+
+function ChainPanel({ productId, onChanged, onClose, onChangeLink, onRemoveExtra }: { productId: string; onChanged: () => void; onClose: () => void; onChangeLink: () => void; onRemoveExtra: () => void }) {
+  const [c, setC] = useState<Chain | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState('');
+  const [url, setUrl] = useState('');
+  const phone = useIsPhone();
+  const load = () => api<Chain>(`/shopify/chain/${productId}`).then(d => { setC(d); setErr(''); setUrl(d.pages.find(x => x.store === d.rule?.store)?.url ?? ''); }).catch(e => setErr(e?.message || 'Could not load'));
+  useEffect(() => { load(); }, [productId]);
+  const run = async (label: string, fn: () => Promise<unknown>) => {
+    setBusy(label);
+    try { await fn(); await load(); onChanged(); } catch (e: any) { alert(e?.message || 'Failed'); } finally { setBusy(''); }
+  };
+  if (err) return <div style={{ color: M.color.bad }}>{err} <button style={{ ...btn(), ...sm }} onClick={load}>Retry</button></div>;
+  if (!c) return <div style={hint}>Loading the chain…</div>;
+  const ruleStore = c.rule?.store ?? null;
+  const page = c.pages.find(x => x.store === ruleStore) ?? null;
+  const ageH = c.reading ? (Date.now() - new Date(c.reading.fetchedAt).getTime()) / 3_600_000 : null;
+  const tone = (ok: boolean | null): React.CSSProperties => ({ borderLeft: `4px solid ${ok === null ? M.color.line : ok ? '#16a34a' : '#dc2626'}` });
+  const step: React.CSSProperties = { background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 10, padding: 12, flex: '1 1 230px', minWidth: 0 };
+  const head = (n: string, t: string) => <div style={{ fontSize: 11, fontWeight: 800, color: M.color.muted, textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 6 }}>{n} · {t}</div>;
+  const arrow = <div style={{ alignSelf: 'center', color: M.color.faint, fontSize: 18, flex: phone ? '1 1 100%' : '0 0 auto', textAlign: 'center', lineHeight: 1 }}>{phone ? '↓' : '→'}</div>;
+  return (
+    <div>
+      <div style={{ ...bar, marginBottom: 10 }}>
+        <b style={{ fontSize: 14 }}>⛓ Chain of {c.erp.model}</b>
+        <button style={{ ...btn(), ...sm, marginLeft: 'auto' }} onClick={load} disabled={!!busy}>⟳</button>
+        <button style={{ ...btn(), ...sm }} onClick={onClose}>Close</button>
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'stretch' }}>
+        {/* 1. ERP */}
+        <div style={{ ...step, ...tone(!c.erp.deleted) }}>
+          {head('1', 'ERP product')}
+          <div style={{ fontWeight: 700 }}>{c.erp.model}</div>
+          <div style={{ fontSize: 12, color: M.color.muted }}>EAN {c.erp.ean} · stock {c.erp.stock} · MRP {rs(c.erp.mrp)} · cost {rs(c.erp.cost)}</div>
+          {c.asExtra && <div style={{ fontSize: 12, marginTop: 6 }}>➕ Its stock is added to the website item of <b>{c.asExtra.mainModel}</b> (same phone, other EAN). <button style={{ ...btn(false, true), ...sm, marginTop: 4 }} onClick={onRemoveExtra}>Stop adding</button></div>}
+          {!!c.extras.length && <div style={{ fontSize: 12, marginTop: 6 }}>➕ Stock also counted from: {c.extras.map(e => `${e.model} · EAN ${e.ean} (${e.stock})`).join(', ')}</div>}
+          {c.websiteStockTarget != null && <div style={{ fontSize: 12, marginTop: 6 }}>Website stock should be <b>{c.websiteStockTarget}</b></div>}
+        </div>
+        {arrow}
+        {/* 2. Website */}
+        <div style={{ ...step, ...tone(c.website ? !c.website.missing : null) }}>
+          {head('2', 'Website item')}
+          {c.website ? <>
+            <div style={{ fontWeight: 700 }}>{c.website.name}</div>
+            <div style={{ fontSize: 12, color: M.color.muted }}>{[c.website.sku && `SKU ${c.website.sku}`, c.website.barcode && `EAN ${c.website.barcode}`].filter(Boolean).join(' · ')}</div>
+            <div style={{ fontSize: 12, marginTop: 4 }}>Price <b>{rs(c.website.price)}</b>{c.website.compareAt ? <> · MRP {rs(c.website.compareAt)}</> : null} · stock <b>{c.website.available ?? '—'}</b>{c.website.status && c.website.status !== 'ACTIVE' ? ` · ${c.website.status.toLowerCase()}` : ''}</div>
+            {c.website.syncStock != null && <div style={{ fontSize: 11.5, color: M.color.muted, marginTop: 2 }}>stock sync {c.website.syncStock ? 'on' : 'OFF'} · price sync {c.website.syncPrice ? 'on' : 'OFF'}{c.website.verified ? ' · ✓ checked' : ''}</div>}
+            <div style={{ ...bar, marginTop: 6 }}>
+              {c.website.adminUrl && <a style={{ ...btn(), ...sm }} href={c.website.adminUrl} target="_blank" rel="noreferrer">Shopify ↗</a>}
+              {c.website.websiteUrl && <a style={{ ...btn(), ...sm }} href={c.website.websiteUrl} target="_blank" rel="noreferrer">Website ↗</a>}
+              {!c.asExtra && <button style={{ ...btn(), ...sm }} onClick={onChangeLink}>Change…</button>}
+            </div>
+          </> : <><div style={{ color: M.color.muted, fontSize: 13 }}>Not on the website.</div><button style={{ ...btn(), ...sm, marginTop: 6 }} onClick={onChangeLink}>Choose…</button></>}
+        </div>
+        {arrow}
+        {/* 3. Market Prices */}
+        <div style={{ ...step, ...tone(c.item ? c.item.active && !c.item.dismissed : false) }}>
+          {head('3', 'Market Prices entry')}
+          {c.item ? <>
+            <div style={{ fontWeight: 700 }}>{c.item.name}</div>
+            <div style={{ fontSize: 12, color: M.color.muted }}>{c.item.members.length} ERP product(s) share this entry and its store prices{!c.item.active ? ' · paused' : ''}{c.item.dismissed ? ' · hidden' : ''}</div>
+            <div style={{ fontSize: 11.5, color: M.color.muted, marginTop: 4, maxHeight: 70, overflow: 'auto' }}>{c.item.members.map(m => <div key={m.id} style={{ fontWeight: m.me ? 700 : 400 }}>{m.me ? '▸ ' : ''}{m.model}</div>)}</div>
+            <a style={{ ...btn(), ...sm, marginTop: 6 }} href={`/market-prices?open=${c.item.id}`} target="_blank" rel="noreferrer">Open in Market Prices ↗</a>
+            <div style={{ fontSize: 11, color: M.color.faint, marginTop: 4 }}>Products are grouped by name (all colours of one RAM/storage). A product in the wrong entry means its name in Product Master needs fixing.</div>
+          </> : <div style={{ color: M.color.bad, fontSize: 13 }}>Not on Market Prices yet — it joins on the next catalogue sync (in stock, watched brand / category).</div>}
+        </div>
+        {arrow}
+        {/* 4. Rule + store page */}
+        <div style={{ ...step, ...tone(ruleStore && page?.url ? !!(c.reading && c.reading.status === 'ok' && (ageH ?? 99) <= c.maxAgeHours) : false) }}>
+          {head('4', 'Price follows')}
+          <label style={{ fontSize: 12, color: M.color.muted, display: 'block' }}>{c.erp.brand} price rule (all {c.erp.brand} products)
+            <select value={ruleStore ?? ''} disabled={!!busy} style={{ ...field, display: 'block', marginTop: 4, maxWidth: '100%' }}
+              onChange={e => { const v = e.target.value; if (confirm(v ? `All ${c.erp.brand} products will follow ${STORE_LABEL[v] ?? v} prices. Continue?` : `${c.erp.brand} prices will no longer be changed on the website. Continue?`)) run('rule', () => api('/shopify/rules', { method: 'PUT', body: JSON.stringify({ brand: c.erp.brand, store: v || null }) })); }}>
+              <option value="">— no rule (website price left alone) —</option>
+              {c.stores.map(st => <option key={st} value={st}>{STORE_LABEL[st] ?? st}</option>)}
+            </select></label>
+          {ruleStore && c.item && <>
+            <div style={{ fontSize: 12, color: M.color.muted, marginTop: 8 }}>{STORE_LABEL[ruleStore] ?? ruleStore} page for this product</div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+              <input value={url} onChange={e => setUrl(e.target.value)} placeholder="Paste the store page link" style={{ ...field, flex: 1, minWidth: 0, maxWidth: 'none' }} />
+              <button style={{ ...btn(true), ...sm }} disabled={!!busy || url === (page?.url ?? '')} onClick={() => run('page', () => api(`/price-watch/items/${c.item!.id}/links/${ruleStore}`, { method: 'PUT', body: JSON.stringify({ url: url.trim() || null }) }))}>Save</button>
+            </div>
+            {page?.url && <a href={page.url} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>Open page ↗</a>}
+            {page?.notListed && <div style={{ fontSize: 12, color: M.color.warn }}>Marked “not on {STORE_LABEL[ruleStore] ?? ruleStore}”</div>}
+            <div style={{ fontSize: 12, marginTop: 6 }}>{c.reading
+              ? <>Last read <b>{rs(c.reading.price)}</b>{c.reading.mrp ? ` (MRP ${rs(c.reading.mrp)})` : ''} · {c.reading.inStock === false ? 'out of stock' : 'in stock'} · {c.reading.status} · {ageH! < 1 ? `${Math.round(ageH! * 60)} min` : `${Math.round(ageH!)} h`} ago
+                {c.reading.title && <div style={{ fontSize: 11, color: M.color.faint }}>Page title: {c.reading.title}</div>}</>
+              : <span style={{ color: M.color.muted }}>Never read yet.</span>}</div>
+            <button style={{ ...btn(), ...sm, marginTop: 6 }} disabled={!!busy} onClick={() => run('read', () => api(`/price-watch/items/${c.item!.id}/request`, { method: 'POST', body: '{}' }))}>{busy === 'read' ? 'Asking…' : 'Read the page again'}</button>
+          </>}
+        </div>
+        {arrow}
+        {/* 5. Result */}
+        <div style={{ ...step, ...tone(c.next.action === 'skip' ? false : c.next.action === 'hold' ? null : true) }}>
+          {head('5', 'Next price sync')}
+          <div style={{ fontSize: 13, color: c.next.action === 'skip' ? M.color.bad : c.next.action === 'hold' ? M.color.warn : M.color.ink }}>{c.next.text}</div>
+          {c.hold && c.hold.status === 'pending' && <div style={{ fontSize: 12, marginTop: 6 }}>Waiting in Price approvals: {rs(c.hold.price)}</div>}
+          {c.hold && c.hold.status === 'rejected' && <div style={{ fontSize: 12, marginTop: 6, color: M.color.muted }}>You rejected {rs(c.hold.price)} — not applied unless the store price changes.</div>}
+        </div>
+      </div>
     </div>
   );
 }
