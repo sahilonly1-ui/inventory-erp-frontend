@@ -12,7 +12,7 @@ import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
 type Tab = 'setup' | 'link' | 'site' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch' | 'history';
 const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
 
-interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number }
+interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number; followOutOfStock?: boolean }
 interface RunSummary { runId: string; dry: boolean; trigger: string; at: string; linked: number; stockChanges: number; priceChanges: number; held: number; failed: number; skipped: number; ms: number }
 interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; optionalMissingScopes?: string[]; linked: number; pendingHolds: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
@@ -212,10 +212,12 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
           <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> hours</label>
           <button style={btn()} onClick={() => saveSettings({ maxChangePct: Number(pct), maxAgeHours: Number(age) })}>Save limits</button>
         </div>
-        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Always held for approval: a drop bigger than the limit, below cost price, website has no price yet. A missing, unclear or old store price — or one from a store showing the product out of stock — never changes the website.</div>
+        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Always held for approval: a drop bigger than the limit, below cost price, website has no price yet. A missing, unclear or old store price never changes the website. {s.followOutOfStock !== false ? 'A store showing the product out of stock is still followed (switch below).' : 'A store showing the product out of stock is not followed — the website keeps its price (switch below).'}</div>
         <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
+          <label style={flagLabel} title="On: when the store shows the product out of stock, its price is still followed (drops still need your OK). Off: the website keeps its own price while the store is out of stock.">
+            <input type="checkbox" style={tickBox} checked={s.followOutOfStock !== false} onChange={e => saveSettings({ followOutOfStock: e.target.checked })} /> Follow the store price even when the store is out of stock</label>
         </div>
       </div>
 
