@@ -3,7 +3,7 @@ import {
   biometricAvailable, biometricEnabled, biometricOffered, markBiometricOffered,
   enableBiometric, disableBiometric, unlockWithBiometric,
 } from '../native/biometric';
-import { warmUpServer, getSessionEndReason } from '../api/client';
+import { ApiError, warmUpServer, getSessionEndReason } from '../api/client';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 
@@ -20,13 +20,17 @@ export function Login() {
   // quick sign-in once. Holds the credentials only until the user answers.
   const [offer, setOffer]       = useState<{ email: string; password: string } | null>(null);
   const autoTried = useRef(false);
+  // The password was right and the account has two-step sign-in: ask for the code.
+  const [second, setSecond]     = useState<{ email: string; password: string; viaBio: boolean } | null>(null);
+  const [code, setCode]         = useState('');
 
-  const doLogin = async (em: string, pw: string, viaBio: boolean) => {
+  const doLogin = async (em: string, pw: string, viaBio: boolean, codeNow?: string) => {
     setBusy(true); setError(''); setSlowMsg('');
     // After 5s show a friendly "waking up" note — Render free tier has a ~30s cold-start
     const slowTimer = setTimeout(() => setSlowMsg('Server is starting up, please wait…'), 5000);
     try {
-      await login(em, pw);
+      await login(em, pw, codeNow);
+      setSecond(null); setCode('');
       if (!viaBio && !biometricEnabled() && !biometricOffered() && await biometricAvailable()) {
         setOffer({ email: em, password: pw });
         return;
@@ -34,6 +38,8 @@ export function Login() {
       navigate('/');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Login failed';
+      if (err instanceof ApiError && err.code === 'CODE_NEEDED') { setSecond({ email: em, password: pw, viaBio }); setCode(''); return; }
+      if (codeNow) { setError(msg); setCode(''); return; }
       // A stored password that no longer works (changed on desktop) is wiped
       // so the next attempt asks for the new one instead of failing forever.
       if (viaBio && /invalid|incorrect|credential|password|401/i.test(msg)) {
@@ -124,7 +130,19 @@ export function Login() {
           borderRadius:16, padding:'28px 28px 24px',
           boxShadow:'0 4px 6px -1px rgba(0,0,0,.07),0 2px 4px -1px rgba(0,0,0,.04)',
         }}>
-          <form onSubmit={submit} method="post" action="#" autoComplete="on" style={{ display:'flex', flexDirection:'column', gap:16 }}>
+          {second ? (
+            <form onSubmit={e => { e.preventDefault(); void doLogin(second.email, second.password, second.viaBio, code); }} style={{ display:'flex', flexDirection:'column', gap:14 }}>
+              <label htmlFor="otp" style={{ fontSize:15, fontWeight:700, color:'#0f172a' }}>Enter the code from your authenticator app</label>
+              <input id="otp" autoFocus required autoComplete="one-time-code" inputMode={/[a-z]/i.test(code) ? 'text' : 'numeric'} maxLength={12}
+                value={code} onChange={e => setCode(e.target.value)} placeholder="6-digit code"
+                style={{ width:'100%', height:48, padding:'0 14px', boxSizing:'border-box', background:'#fff', border:'1.5px solid #cbd5e1', borderRadius:10, fontSize:20, letterSpacing:4, textAlign:'center', color:'#0f172a' }} />
+              {slowMsg && <div style={{ fontSize:12, color:'#1d4ed8' }}>{slowMsg}</div>}
+              {error && <div role="alert" style={{ fontSize:13, color:'#dc2626' }}>{error}</div>}
+              <button type="submit" disabled={busy || code.trim().length < 6} style={{ width:'100%', height:46, border:'none', borderRadius:10, background:'#2563eb', color:'#fff', fontSize:15, fontWeight:700, opacity: busy || code.trim().length < 6 ? .6 : 1 }}>{busy ? 'Checking…' : 'Sign in'}</button>
+              <div style={{ fontSize:12.5, color:'#64748b', lineHeight:1.5 }}>Phone not with you? Type one of your recovery codes instead, or ask an administrator to reset your two-step sign-in.</div>
+              <button type="button" onClick={() => { setSecond(null); setError(''); setPassword(''); }} style={{ border:'none', background:'none', color:'#2563eb', fontSize:13.5, fontWeight:600, padding:6 }}>Back</button>
+            </form>
+          ) : <form onSubmit={submit} method="post" action="#" autoComplete="on" style={{ display:'flex', flexDirection:'column', gap:16 }}>
             <div>
               <label style={{ display:'block', fontSize:13, fontWeight:600, color:'#374151', marginBottom:6 }}>
                 Email address
@@ -218,9 +236,9 @@ export function Login() {
                 </>
               ) : 'Sign in →'}
             </button>
-          </form>
+          </form>}
 
-          {bioOn && (
+          {bioOn && !second && (
             <button type="button" onClick={bioSignIn} disabled={busy}
               style={{ width:'100%', height:46, marginTop:12, border:'1.5px solid #bfdbfe', borderRadius:10, background:'#eff6ff', color:'#1d4ed8', fontSize:15, fontWeight:700, display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}>
               <FingerIcon size={20} /> Sign in with fingerprint

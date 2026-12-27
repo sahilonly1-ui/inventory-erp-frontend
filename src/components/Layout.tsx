@@ -103,6 +103,7 @@ function UserFooter({ onSignOut }: { onSignOut: () => void }) {
       )}
       <ThemeSwitch />
       {isNative() && <AppUpdateLine />}
+      <Link className="nav-signout" style={{ display: 'block', textDecoration: 'none', color: '#475467' }} to="/security">Sign-in security</Link>
       <button className="nav-signout" onClick={onSignOut}>Sign out</button>
     </div>
   );

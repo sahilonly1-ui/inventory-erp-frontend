@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useIsPhone, M, MCard, MPill, MButton } from '../mobile/ui';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { PASSWORD_RULE, strongPassword } from './Security';
+import { Link } from 'react-router-dom';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 interface Role { id: string; name: string; description: string | null; permissions: string[]; userCount: number; isAdmin: boolean; }
@@ -107,6 +109,16 @@ export default function Users() {
   const [editUser, setEditUser] = useState<UserRow|null>(null);
   const [draftRoles, setDraftRoles] = useState<Set<string>>(new Set());
 
+  // Two-step sign-in of everyone, administrators only
+  const [sec, setSec] = useState<{ required: boolean; people: { id: string; twoStep: boolean; passwordOk: boolean }[] } | null>(null);
+  const isAdmin = me?.permissions?.includes('*') ?? false;
+  useEffect(() => { if (isAdmin) api<any>('/auth/security').then(setSec).catch(() => {}); }, [isAdmin]);
+  const secOf = (id: string) => sec?.people.find(p => p.id === id);
+  const changeSec = async (path: string, init: RequestInit, done: string) => {
+    setBusy(true);
+    try { setSec(await api<any>(path, init)); flash(done); } catch (e: any) { alert(e.message); } finally { setBusy(false); }
+  };
+
   const flash = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
 
   const load = useCallback(async () => {
@@ -125,7 +137,7 @@ export default function Users() {
 
   const createUser = async () => {
     if (!nf.fullName.trim() || !nf.email.trim()) { alert('Name and email are required.'); return; }
-    if (nf.password.length < 8) { alert('Password must be at least 8 characters.'); return; }
+    if (!strongPassword(nf.password)) { alert(PASSWORD_RULE); return; }
     setBusy(true);
     try {
       const c = await api<{ id: string }>('/users', { method:'POST', body: JSON.stringify({ fullName: nf.fullName.trim(), email: nf.email.trim().toLowerCase(), password: nf.password }) });
@@ -159,13 +171,18 @@ export default function Users() {
   };
 
   const resetPw = async (u: UserRow) => {
-    const pw = prompt(`New password for ${u.fullName} (min 8 characters):`);
+    const pw = prompt(`New password for ${u.fullName}. ${PASSWORD_RULE}`);
     if (!pw) return;
-    if (pw.length < 8) { alert('Password must be at least 8 characters.'); return; }
+    if (!strongPassword(pw)) { alert(PASSWORD_RULE); return; }
     setBusy(true);
     try { await api(`/users/${u.id}`, { method:'PATCH', body: JSON.stringify({ password: pw }) }); flash(`✓ Password updated for ${u.fullName}`); }
     catch (e: any) { alert(e.message); }
     finally { setBusy(false); }
+  };
+
+  const resetTwoStep = (u: UserRow) => {
+    if (!confirm(`Remove two-step sign-in of ${u.fullName}? Do this only if their phone is lost or changed. They are signed out and can set it up again.`)) return;
+    void changeSec(`/auth/two-step/${u.id}`, { method:'DELETE' }, `Two-step sign-in of ${u.fullName} removed`);
   };
 
   const applyPreset = (preset: typeof PRESETS[0]) => setDraftPerms(new Set(preset.codes));
@@ -205,6 +222,27 @@ export default function Users() {
         ))}
       </div>
 
+      {tab === 'users' && sec && (() => {
+        const mine = secOf(me!.id); const ready = !!mine?.twoStep && !!mine?.passwordOk;
+        const people = users.filter(u => !u.isDeleted && u.isActive !== false);
+        const left = people.filter(u => { const s = secOf(u.id); return !(s?.twoStep && s?.passwordOk); });
+        return (
+          <div style={{ ...S.card, padding:16, marginBottom:16, display:'flex', gap:12, flexWrap:'wrap', alignItems:'center' }}>
+            <div style={{ flex:'1 1 320px' }}>
+              <div style={{ fontWeight:800, fontSize:14, color:'#0f172a' }}>Two-step sign-in: {sec.required ? 'required for everyone' : 'optional'}</div>
+              <div style={{ fontSize:13, color:'#64748b', marginTop:3 }}>
+                {left.length === 0 ? 'Everyone has set it up.' : `Not set up yet: ${left.map(u => `${u.fullName} (${u.email})`).join(', ')}.`}{' '}
+                {!sec.required && (ready ? 'When you require it, they are asked to set it up the next time they use the ERP.' : 'Set up your own first.')}
+              </div>
+            </div>
+            {!ready && <Link to="/security" style={{ ...S.btnP, display:'inline-flex', alignItems:'center', textDecoration:'none' }}>Set up mine</Link>}
+            {ready && <button disabled={busy} style={sec.required ? S.btn : S.btnP} onClick={() => {
+              if (!confirm(sec.required ? 'Stop requiring two-step sign-in?' : 'Require two-step sign-in and a yearly password change for everyone? Each person needs an authenticator app on their phone.')) return;
+              void changeSec('/auth/security', { method:'PUT', body: JSON.stringify({ required: !sec.required }) }, sec.required ? 'No longer required' : 'Now required for everyone');
+            }}>{sec.required ? 'Stop requiring' : 'Require for everyone'}</button>}
+          </div>);
+      })()}
+
       {/* ── USERS TAB ────────────────────────────────────────── */}
       {tab === 'users' && isPhone && (
         <div style={{ display:'grid', gap:M.gap }}>
@@ -237,6 +275,7 @@ export default function Users() {
                       Change Role
                     </MButton>
                     <MButton onClick={() => resetPw(u)}>Reset Password</MButton>
+                    {!isMe && secOf(u.id)?.twoStep && <MButton style={{ gridColumn:'1 / -1' }} disabled={busy} onClick={() => resetTwoStep(u)}>Reset two-step</MButton>}
                     {!isMe && (
                       <MButton tone={active ? 'danger' : 'plain'} onClick={() => toggleActive(u)} disabled={busy}
                         style={{ gridColumn:'1 / -1' }}>
@@ -297,6 +336,7 @@ export default function Users() {
                           <button onClick={() => resetPw(u)} style={{ ...S.btn, height:30, padding:'0 11px', fontSize:12 }}>
                             Reset Password
                           </button>
+                          {!isMe && secOf(u.id)?.twoStep && <button disabled={busy} onClick={() => resetTwoStep(u)} style={{ ...S.btn, height:30, padding:'0 11px', fontSize:12 }}>Reset two-step</button>}
                           {!isMe && (
                             <button onClick={() => toggleActive(u)} disabled={busy}
                               style={{ ...S.btn, height:30, padding:'0 11px', fontSize:12, color: active?'#dc2626':'#16a34a', borderColor: active?'#fecaca':'#bbf7d0' }}>
@@ -380,7 +420,7 @@ export default function Users() {
             </div>
             <div>
               <label style={S.lbl}>Password</label>
-              <input value={nf.password} onChange={e => setNf(v => ({...v, password: e.target.value}))} placeholder="Minimum 8 characters" style={S.inp} />
+              <input value={nf.password} onChange={e => setNf(v => ({...v, password: e.target.value}))} placeholder="12+ characters, number and symbol" style={S.inp} />
               <div style={{ fontSize:11, color:'#94a3b8', marginTop:5 }}>Share this directly with the staff member. They can change it later from their profile.</div>
             </div>
             <div>

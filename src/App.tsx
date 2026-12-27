@@ -5,6 +5,7 @@ import { ProtectedRoute } from './auth/ProtectedRoute';
 import { Layout } from './components/Layout';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Login } from './pages/Login';
+import Security from './pages/Security';
 
 // Every page loaded in one bundle before this change — 964KB, downloaded in
 // full before a person could even reach the login screen, then held in memory
@@ -103,6 +104,7 @@ export default function App() {
         <Route path="/vendors"    element={<Shell><Suppliers /></Shell>} />
         <Route path="/reports"    element={<Shell><Reports /></Shell>} />
         <Route path="/versions"   element={<Shell><Versions /></Shell>} />
+        <Route path="/security"   element={<Shell><Security /></Shell>} />
         <Route path="/users"      element={<Shell><Users /></Shell>} />
         <Route path="/product-history" element={<Shell><ProductHistory /></Shell>} />
         <Route path="/market-prices" element={<Shell><MarketPrices /></Shell>} />

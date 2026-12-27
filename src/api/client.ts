@@ -18,10 +18,12 @@ const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? 'https://in
  */
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -249,7 +251,8 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, wit
   }
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.success === false) {
-    throw new ApiError(json?.error?.message || res.statusText || 'Request failed', res.status);
+    if (json?.error?.code === 'SETUP_NEEDED') window.dispatchEvent(new Event('erp-setup-needed'));
+    throw new ApiError(json?.error?.message || res.statusText || 'Request failed', res.status, json?.error?.code);
   }
   return json.data as T;
 }

@@ -9,7 +9,9 @@ import { cacheClear } from '../lib/deviceCache';
 interface AuthCtx {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, code?: string) => Promise<void>;
+  /** Take over the new login the server gives after a password or two-step change, and read the profile again. */
+  renewSession: (t?: { accessToken: string; refreshToken: string }) => Promise<void>;
   logout: () => void;
 }
 
@@ -82,10 +84,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const renewSession = async (t?: { accessToken: string; refreshToken: string }) => {
+    if (t) { setAccessToken(t.accessToken); setRefreshToken(t.refreshToken); scheduleProactiveRefresh(); }
+    setUser(await api<User>('/auth/me'));
+  };
+
+  // An administrator has made two-step sign-in compulsory while the app was open:
+  // read the profile again, which brings up the set-up screen.
+  useEffect(() => {
+    let last = 0;
+    const f = () => { if (Date.now() - last > 5000) { last = Date.now(); renewSession().catch(() => {}); } };
+    window.addEventListener('erp-setup-needed', f);
+    return () => window.removeEventListener('erp-setup-needed', f);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const login = async (email: string, password: string, code?: string) => {
     const data = await api<{ user: User; accessToken: string; refreshToken: string }>(
       '/auth/login',
-      { method: 'POST', body: JSON.stringify({ email, password }) },
+      { method: 'POST', body: JSON.stringify({ email, password, ...(code ? { code } : {}) }) },
       false,
     );
     clearSessionEndReason();
@@ -104,5 +121,5 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     cacheClear();   // screen copies kept on this device (Market Prices) go with the session
   };
 
-  return <Ctx.Provider value={{ user, loading, login, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, login, logout, renewSession }}>{children}</Ctx.Provider>;
 }

@@ -1,4 +1,4 @@
-export interface User { id: string; email: string; fullName: string; roles: string[]; permissions: string[]; }
+export interface User { id: string; email: string; fullName: string; roles: string[]; permissions: string[]; security?: { required: boolean; twoStep: boolean; passwordOk: boolean } }
 
 export type ProductStatus = 'ACTIVE' | 'INACTIVE' | 'DISCONTINUED' | 'OPEN_BOX_ONLY' | 'BLOCKED';
 
