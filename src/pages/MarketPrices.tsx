@@ -23,7 +23,7 @@ interface StoreState { link: Link | null; latest: Snap | null; lastGood: Snap | 
 interface Item { id: string; productId: string | null; name: string; brand: string | null; variant: string | null; source: 'auto' | 'manual'; active: boolean; priority: boolean; lastRefreshedAt: string | null; ean: string | null; ourPrice: number | null; specPrice: number | null; category: string | null; stock: number; colours?: number; requested: boolean; stores: Record<StoreKey, StoreState>;
   /** What itecharena.com shows now (lowest price of the linked colours), null when not on the website. */
   website?: { price: number | null; maxPrice: number | null; compareAt: number | null; linked: number; inStock: boolean; active: boolean; websiteUrl: string | null; adminUrl: string | null } | null }
-interface Status { lastAgentRun: string | null; requested: number; instantRun?: boolean; localOnline?: boolean; localSeen?: string | null; notWatchedBrands?: { brand: string; products: number }[] }
+interface Status { lastAgentRun: string | null; requested: number; instantRun?: boolean; localOnline?: boolean; localSeen?: string | null; notWatchedBrands?: { brand: string; products: number }[]; notWatchedCategories?: { category: string; products: number; examples: string[] }[] }
 interface RunStatus { configured: boolean; error?: string; run?: { number: number; status: string; conclusion: string | null; startedAt: string; updatedAt: string; url: string } | null }
 interface Settings { autoSyncInStock: boolean; autoSyncCategories: string[]; autoSyncBrands: string[]; includeOutOfStock: boolean; recentDays?: number; options?: { brands: string[]; categories: string[] }; defaultIntervalMins: number; priorityIntervalMins: number; stores: StoreKey[]; batchSize: number }
 
@@ -188,6 +188,16 @@ export default function MarketPrices() {
     try { await api(path, init); await load(true); } catch (e: any) { alert(e?.message || 'Failed'); }
   };
 
+  // Add categories to the auto-sync list (keeps the rest of the settings as saved).
+  const watchCats = async (names: string[]) => {
+    try {
+      const cur = await api<Settings>('/price-watch/settings');
+      const have = new Set(cur.autoSyncCategories.map(c => c.toLowerCase()));
+      const next = [...cur.autoSyncCategories, ...names.filter(n => !have.has(n.toLowerCase()))];
+      await act('/price-watch/settings', { method: 'PUT', body: JSON.stringify({ autoSyncCategories: next }) });
+    } catch (e: any) { alert(e?.message || 'Failed'); }
+  };
+
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     return items.filter(i => {
@@ -314,6 +324,27 @@ export default function MarketPrices() {
             onClick={() => act('/price-watch/settings', { method: 'PUT', body: JSON.stringify({ autoSyncBrands: [] }) })}>
             Watch all brands
           </button>
+        </Banner>
+      )}
+
+      {/* A category left off the category list in Settings (Air Purifier, Trimmer …) is just as
+          absent: name it, with its in-stock products, and add it in one tap. */}
+      {!!status?.notWatchedCategories?.length && (
+        <Banner tone="warn">
+          <b>In stock but not on this page</b> (category not watched in Settings):
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            {status.notWatchedCategories.map(c => (
+              <button key={c.category} title={`${c.examples.join('\n')}${c.products > c.examples.length ? '\n…' : ''}\n\nTap to watch this category`}
+                disabled={c.category === 'No category'}
+                onClick={() => watchCats([c.category])}
+                style={{ ...btn(), height: 30, borderColor: '#fcd34d', background: '#fff', color: '#92400e', fontWeight: 700 }}>
+                {c.category === 'No category' ? `No category (${c.products})` : `+ ${c.category} (${c.products})`}
+              </button>
+            ))}
+            {status.notWatchedCategories.filter(c => c.category !== 'No category').length > 1 && (
+              <button style={{ ...btn(true), height: 30 }} onClick={() => watchCats(status.notWatchedCategories!.map(c => c.category).filter(c => c !== 'No category'))}>Watch all</button>
+            )}
+          </div>
         </Banner>
       )}
 
