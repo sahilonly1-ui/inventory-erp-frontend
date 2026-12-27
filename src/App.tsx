@@ -29,6 +29,7 @@ const pages = {
   MarketPrices:   () => import('./pages/MarketPrices'),
   PriceDrops:     () => import('./pages/PriceDrops'),
   ShopifySync:    () => import('./pages/ShopifySync'),
+  AmazonSync:     () => import('./pages/AmazonSync'),
 };
 const Dashboard      = lazy(pages.Dashboard);
 const Products       = lazy(pages.Products);
@@ -46,6 +47,7 @@ const Reports        = lazy(pages.Reports);
 const MarketPrices   = lazy(pages.MarketPrices);
 const PriceDrops     = lazy(pages.PriceDrops);
 const ShopifySync    = lazy(pages.ShopifySync);
+const AmazonSync     = lazy(pages.AmazonSync);
 const PriceAgent     = lazy(() => import('./pages/PriceAgent'));
 
 // Once the first screen is up, the other tabs are fetched quietly in the
@@ -106,6 +108,7 @@ export default function App() {
         <Route path="/market-prices" element={<Shell><MarketPrices /></Shell>} />
         <Route path="/price-drops" element={<Shell><PriceDrops /></Shell>} />
         <Route path="/shopify-sync" element={<Shell><ShopifySync /></Shell>} />
+        <Route path="/amazon-sync" element={<Shell><AmazonSync /></Shell>} />
         {/* Plain page (no sidebar) for Claude in Chrome to operate. */}
         <Route path="/market-prices/agent" element={<ProtectedRoute><Suspense fallback={<PageFallback />}><PriceAgent /></Suspense></ProtectedRoute>} />
       </Routes>
