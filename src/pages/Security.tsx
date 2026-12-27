@@ -9,8 +9,8 @@ import { biometricEnabled, disableBiometric } from '../native/biometric';
 // A person's own password and two-step sign-in. Opened from the menu, and shown in
 // place of every page (forced) once an administrator requires it of everyone.
 
-export const PASSWORD_RULE = 'At least 12 characters with a letter, a number and a special character such as ! or @.';
-export const strongPassword = (p: string) => p.length >= 12 && p.length <= 128 && /[A-Za-z]/.test(p) && /\d/.test(p) && /[^A-Za-z0-9\s]/.test(p);
+export const PASSWORD_RULE = 'At least 12 characters with a capital letter, a small letter, a number and a special character such as ! or @.';
+export const strongPassword = (p: string) => p.length >= 12 && p.length <= 128 && /[A-Z]/.test(p) && /[a-z]/.test(p) && /\d/.test(p) && /[^A-Za-z0-9\s]/.test(p);
 
 const card: React.CSSProperties = { background: M.color.surface, border: `1px solid ${M.color.line}`, borderRadius: 12, padding: 18, marginBottom: 14 };
 const field: React.CSSProperties = { width: '100%', height: 44, padding: '0 12px', boxSizing: 'border-box', border: '1.5px solid #cbd5e1', borderRadius: 9, fontSize: 15, color: '#0f172a', background: '#fff' };
