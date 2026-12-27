@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { cacheGet, cacheSet } from '../lib/deviceCache';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
 import { ourPriceOf } from './ourPrice';
+import { addsModelNumber } from '../lib/titleMatch';
 
 // ── Types (mirror /price-watch/items) ──────────────────────────────────────
 type StoreKey = 'amazon' | 'flipkart' | 'reliance' | 'croma' | 'official';
@@ -51,14 +52,24 @@ function view(st: StoreState | undefined) {
   if (l) return { kind: 'failed' as const, snap: l };
   return { kind: 'none' as const };
 }
-// Only a verified, in-stock, current price can be the "best deal".
-const trusted = (v: ReturnType<typeof view>) => v.kind === 'price' && v.snap.status === 'ok' && !v.stale && v.snap.inStock !== false;
+/** Why a store reading may be another product, or null: the page title names another model of the
+ *  line ("Tune Buds 2" for our "Tune Buds"), or the scraper flagged the link. */
+function titleDoubt(it: Item, v: ReturnType<typeof view>): string | null {
+  if (v.kind !== 'price') return null;
+  const s = v.snap;
+  if (s.status === 'suspect' && /title doesn't match/i.test(s.notes ?? '')) return s.notes;
+  if (addsModelNumber(it.name, s.title)) return `Page title "${s.title}" looks like another model than "${it.name}". Check the link (Re-find pages or Set URL).`;
+  return null;
+}
+const doubtStores = (it: Item) => STORES.filter(s => !!titleDoubt(it, view(it.stores[s.key])));
+// Only a verified, in-stock, current price of the right product can be the "best deal".
+const trusted = (v: ReturnType<typeof view>, it?: Item) => v.kind === 'price' && v.snap.status === 'ok' && !v.stale && v.snap.inStock !== false && !(it && titleDoubt(it, v));
 
 function lowest(it: Item) {
   let best: { store: StoreKey; price: number; eff: number } | null = null;
   for (const s of STORES) {
     const v = view(it.stores[s.key]);
-    if (!trusted(v) || v.kind !== 'price' || v.snap.price == null) continue;
+    if (!trusted(v, it) || v.kind !== 'price' || v.snap.price == null) continue;
     const eff = v.snap.effectivePrice ?? v.snap.price;
     if (!best || eff < best.eff) best = { store: s.key, price: v.snap.price, eff };
   }
@@ -72,7 +83,7 @@ function underpriced(it: Item) {
   let low: { store: StoreKey; price: number } | null = null;
   for (const s of STORES) {
     const v = view(it.stores[s.key]);
-    if (!trusted(v) || v.kind !== 'price' || v.snap.price == null) continue;
+    if (!trusted(v, it) || v.kind !== 'price' || v.snap.price == null) continue;
     if (!low || v.snap.price < low.price) low = { store: s.key, price: v.snap.price };
   }
   if (!low || our.value >= low.price) return null;
@@ -100,7 +111,7 @@ export default function MarketPrices() {
   const [loading, setLoading] = useState(() => !memo);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
-  const [filter, setFilter] = useState<'all' | 'stock' | 'nostock' | 'starred' | 'custom' | 'paused'>('all');
+  const [filter, setFilter] = useState<'all' | 'stock' | 'nostock' | 'starred' | 'custom' | 'paused' | 'check'>('all');
   // Only what is on itecharena.com — to compare the website's prices with every store.
   const [onWebsite, setOnWebsite] = useState(false);
   // Price drops live on their own page: Analytics → Price Drops.
@@ -185,6 +196,7 @@ export default function MarketPrices() {
       if (filter === 'nostock' && (!i.productId || i.stock > 0)) return false;
       if (filter === 'starred' && !i.priority) return false;
       if (filter === 'custom' && i.productId) return false;
+      if (filter === 'check' && !doubtStores(i).length) return false;
       if (cat && (i.category ?? 'Not stocked') !== cat) return false;
       if (onlyCheap && !underpriced(i)) return false;
       if (onWebsite && !i.website) return false;
@@ -198,6 +210,7 @@ export default function MarketPrices() {
   }, [items, q, filter, cat, brand, onlyCheap, onWebsite]);
   // Default "Smartphone" only when that category exists.
   useEffect(() => { if (cat === 'Smartphone' && items.length && !items.some(i => i.category === 'Smartphone')) setCat(''); }, [items, cat]);
+  const checkCount = useMemo(() => items.filter(i => i.active && (!cat || (i.category ?? 'Not stocked') === cat) && doubtStores(i).length).length, [items, cat]);
   const cheapCount = useMemo(() => items.filter(i => i.active && (!cat || (i.category ?? 'Not stocked') === cat) && underpriced(i)).length, [items, cat]);
 
   // Dropdown options come from what is actually being watched.
@@ -322,6 +335,9 @@ export default function MarketPrices() {
           <button key={k} onClick={() => setFilter(k)}
             style={{ ...btn(), height: 40, background: filter === k ? M.color.ink : '#fff', color: filter === k ? '#fff' : M.color.ink, ...(isPhone ? { gridColumn: 'span 2', padding: '0 4px', fontSize: 12.5 } : {}) }}>{l}</button>
         ))}
+        <button onClick={() => setFilter(f => (f === 'check' ? 'all' : 'check'))} title="Products where a store page may be another model (e.g. Tune Buds 2 for Tune Buds) — check and fix these links"
+          style={{ ...btn(), height: 40, background: filter === 'check' ? '#b45309' : '#fffbeb', color: filter === 'check' ? '#fff' : '#b45309', borderColor: '#fcd34d', ...(isPhone ? { gridColumn: '1 / -1' } : {}) }}>
+          ⚠ Check links ({checkCount})</button>
       </div>
 
       {!loading && items.length > 0 && (
@@ -387,15 +403,18 @@ function Banner({ tone, children }: { tone: 'warn' | 'bad'; children: React.Reac
 }
 
 // ── Cells ──────────────────────────────────────────────────────────────────
-function PriceCell({ st, cheapest, running }: { st: StoreState; cheapest: boolean; running: boolean }) {
+function PriceCell({ st, cheapest, running, it }: { st: StoreState; cheapest: boolean; running: boolean; it?: Item }) {
   const v = view(st);
+  const doubt = it ? titleDoubt(it, v) : null;
   if (v.kind === 'none') return <span style={{ color: M.color.faint, fontSize: 12 }}>{running ? 'Queued' : '—'}</span>;
   if (v.kind === 'notListed') return <span style={{ color: M.color.faint, fontSize: 12 }}>Not listed</span>;
   if (v.kind === 'failed') return <span style={{ color: v.snap.inStock === false ? M.color.faint : M.color.warn, fontSize: 12 }} title={v.snap.notes ?? ''}>{v.snap.inStock === false ? 'Out of stock' : v.snap.status === 'blocked' ? 'Blocked' : v.snap.status === 'not_found' ? 'No price' : v.snap.status === 'unverified' ? 'Unverified' : 'Error'}</span>;
   const s = v.snap;
   const warn = s.status === 'suspect' || v.stale;
   return (
-    <div style={{ lineHeight: 1.35, opacity: v.stale ? 0.7 : 1 }} title={[s.notes, v.stale ? `Latest attempt: ${v.latest?.status} — showing result from ${ago(s.fetchedAt)}` : ''].filter(Boolean).join('\n')}>
+    <div style={{ lineHeight: 1.35, opacity: v.stale ? 0.7 : 1, ...(doubt ? { background: '#fffbeb', outline: '2px solid #fcd34d', borderRadius: 8, padding: '4px 6px', margin: '-4px -6px' } : {}) }}
+      title={[doubt, s.notes, v.stale ? `Latest attempt: ${v.latest?.status} — showing result from ${ago(s.fetchedAt)}` : ''].filter(Boolean).join('\n')}>
+      {doubt && <div style={{ fontSize: 10.5, fontWeight: 800, color: '#b45309', whiteSpace: 'normal', maxWidth: 170 }}>⚠ Different model? {s.title ? `"${String(s.title).slice(0, 40)}${String(s.title).length > 40 ? '…' : ''}"` : ''}</div>}
       <div style={{ fontWeight: 800, fontSize: 14.5, color: cheapest ? M.color.good : s.inStock === false ? M.color.faint : M.color.ink }}>
         {inr(s.price)}{warn && <span style={{ color: M.color.warn, fontSize: 12 }}> ⚠</span>}
         {s.inStock === false && <span style={{ fontSize: 10.5, color: M.color.bad, fontWeight: 700 }}> OOS</span>}
@@ -442,12 +461,15 @@ function RowRefresh({ it, act }: { it: Item; act: Act }) {
 
 function ItemRow({ it, open, onToggle, act }: { it: Item; open: boolean; onToggle: () => void; act: Act }) {
   const low = lowest(it);
+  const doubts = doubtStores(it);
   const our = ourPriceOf(it);
   const td: React.CSSProperties = { padding: '11px 12px', verticalAlign: 'top', borderBottom: open ? 'none' : '1px solid #f1f5f9' };
   return (
     <>
-      <tr id={`mp-${it.id}`} onClick={onToggle} style={{ cursor: 'pointer', background: open ? '#f8fafc' : undefined }}>
-        <td style={{ ...td, maxWidth: 280 }}><ItemTitle it={it} /></td>
+      <tr id={`mp-${it.id}`} onClick={onToggle} style={{ cursor: 'pointer', background: open ? '#f8fafc' : undefined, boxShadow: doubts.length ? 'inset 4px 0 0 #f59e0b' : undefined }}>
+        <td style={{ ...td, maxWidth: 280 }}><ItemTitle it={it} />
+          {doubts.length > 0 && <div style={{ fontSize: 11, fontWeight: 700, color: '#b45309', marginTop: 3 }} title="A store page may be another model — open the row and fix the link">⚠ Check {doubts.map(d => d.label).join(', ')} link</div>}
+        </td>
         <td style={{ ...td, whiteSpace: 'nowrap' }}>
           <OurPrice it={it} act={act} />
           {it.productId && (it.stock > 0
@@ -455,7 +477,7 @@ function ItemRow({ it, open, onToggle, act }: { it: Item; open: boolean; onToggl
             : <div style={{ fontSize: 11, color: M.color.bad, fontWeight: 700 }} title="No stock with us — check where it can be bought">No stock</div>)}
         </td>
         <td style={{ ...td, whiteSpace: 'nowrap', background: open ? undefined : '#f7fdf9' }} onClick={e => e.stopPropagation()}><WebsiteCell it={it} low={low} /></td>
-        {STORES.map(s => <td key={s.key} style={{ ...td, whiteSpace: 'nowrap' }}><PriceCell st={it.stores[s.key]} cheapest={low?.store === s.key} running={it.requested} /></td>)}
+        {STORES.map(s => <td key={s.key} style={{ ...td, whiteSpace: 'nowrap' }}><PriceCell st={it.stores[s.key]} cheapest={low?.store === s.key} running={it.requested} it={it} /></td>)}
         <td style={{ ...td, whiteSpace: 'nowrap' }}>
           {low ? (
             <>
@@ -552,9 +574,11 @@ function Diff({ ours, market, isMrp }: { ours: number; market: number; isMrp: bo
 function ItemCard({ it, open, onToggle, act }: { it: Item; open: boolean; onToggle: () => void; act: Act }) {
   const low = lowest(it);
   const our = ourPriceOf(it);
+  const doubts = doubtStores(it);
   return (
     <MCard>
-      <div id={`mp-${it.id}`} onClick={onToggle} style={{ cursor: 'pointer' }}>
+      <div id={`mp-${it.id}`} onClick={onToggle} style={{ cursor: 'pointer', ...(doubts.length ? { borderLeft: '4px solid #f59e0b', paddingLeft: 8, marginLeft: -4 } : {}) }}>
+        {doubts.length > 0 && <div style={{ fontSize: 11.5, fontWeight: 800, color: '#b45309', marginBottom: 4 }}>⚠ Check {doubts.map(d => d.label).join(', ')} link — may be another model</div>}
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
           <ItemTitle it={it} />
           <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -572,7 +596,7 @@ function ItemCard({ it, open, onToggle, act }: { it: Item; open: boolean; onTogg
           {STORES.map(s => (
             <div key={s.key} style={{ padding: 8, borderRadius: 9, border: `1px solid ${M.color.line}` }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, color: s.color, marginBottom: 2 }}>{s.label}</div>
-              <PriceCell st={it.stores[s.key]} cheapest={low?.store === s.key} running={it.requested} />
+              <PriceCell st={it.stores[s.key]} cheapest={low?.store === s.key} running={it.requested} it={it} />
             </div>
           ))}
           <div style={{ padding: 8, borderRadius: 9, background: '#f8fafc' }}>
