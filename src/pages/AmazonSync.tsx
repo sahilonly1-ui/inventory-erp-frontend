@@ -288,6 +288,7 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
           <option value="none">No battery</option>
           <option value="inside">Lithium battery inside</option>
           <option value="separate">Lithium battery in the box, separate</option>
+          <option value="bank">It is a power bank</option>
         </select>
         {!check?.valid && <button style={btn(true)} disabled={!!busy || !battery || !(Number(price) > 0)} onClick={() => offer(false)}>{busy === 'check' ? 'Checking…' : 'Check with Amazon'}</button>}
         {check?.valid && <button style={btn(true)} disabled={!!busy || !st.liveAllowed} onClick={() => offer(true)}>{busy === 'send' ? 'Listing…' : 'List it'}</button>}
