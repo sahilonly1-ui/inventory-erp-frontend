@@ -232,9 +232,23 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
   const [pick, setPick] = useState('');
   const [price, setPrice] = useState('');
   const [battery, setBattery] = useState('');
+  const [info, setInfo] = useState({ wh: '', grams: '', count: '', cells: '' });
+  const [fromPage, setFromPage] = useState(false);
   const [check, setCheck] = useState<{ valid: boolean; sku: string; belowCost: boolean; problems: string[] } | null>(null);
   const search = (q = '') => { setBusy('find'); setErr(''); setCheck(null); return api<Found>(`/amazon/find/${p.productId}${q ? `?q=${encodeURIComponent(q)}` : ''}`, {}, true, SLOW).then(r => { setD(r); setPick(r.suggested ?? ''); setWords(r.searched); }).catch(e => setErr(e?.message || 'Could not search')).finally(() => setBusy('')); };
   useEffect(() => { if (st.connected) void search(); }, []);
+  // Amazon's page often says what battery is in it already.
+  useEffect(() => {
+    setBattery(''); setInfo({ wh: '', grams: '', count: '', cells: '' }); setFromPage(false);
+    if (!pick) return;
+    let live = true;
+    api<{ battery: string | null; wh: number | null; grams: number | null; count: number | null; cells: number | null }>(`/amazon/battery/${pick}`).then(b => {
+      if (!live) return;
+      const s = (n: number | null) => (n ? String(n) : '');
+      setBattery(b.battery ?? ''); setInfo({ wh: s(b.wh), grams: s(b.grams), count: s(b.count), cells: s(b.cells) }); setFromPage(!!(b.battery || b.wh || b.grams || b.count || b.cells));
+    }).catch(() => { /* then it is filled in by hand */ });
+    return () => { live = false; };
+  }, [pick]);
   const plain = `${p.brand} ${p.model}`.replace(/[()]/g, ' ');
   if (!st.connected) return (
     <Dialog title={p.model} onClose={onClose}>
@@ -247,11 +261,12 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
       <div style={hint}>After you list it there, upload a new listings report in Setup and it will show as listed here.</div>
     </Dialog>);
   const chosen = d?.results.find(r => r.asin === pick);
+  const infoDone = battery === 'none' || Object.values(info).every(v => Number(v) > 0);
   const offer = async (send: boolean) => {
     if (send && !confirm(`List "${p.model}" on Amazon page ${pick} at ${rs(Number(price))}, shipped by Amazon (FBA)?${check?.belowCost ? '\n\nWarning: this price is below your cost.' : ''}`)) return;
     setBusy(send ? 'send' : 'check'); setErr('');
     try {
-      const r = await post<{ sent: boolean; valid: boolean; sku: string; belowCost: boolean; problems: string[] }>('/amazon/offer', { productId: p.productId, asin: pick, price: Number(price), productType: chosen?.productType, send, belowCost: send && !!check?.belowCost, battery });
+      const r = await post<{ sent: boolean; valid: boolean; sku: string; belowCost: boolean; problems: string[] }>('/amazon/offer', { productId: p.productId, asin: pick, price: Number(price), productType: chosen?.productType, send, belowCost: send && !!check?.belowCost, battery, batteryInfo: battery === 'none' ? null : { wh: Number(info.wh), grams: Number(info.grams), count: Number(info.count), cells: Number(info.cells) } });
       if (r.sent) { alert('Sent to Amazon. The new listing can take some minutes to appear.'); onDone(); } else setCheck(r);
     } catch (e: any) { setErr(e?.message || 'Failed'); } finally { setBusy(''); }
   };
@@ -290,7 +305,10 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
           <option value="separate">Lithium battery in the box, separate</option>
           <option value="bank">It is a power bank</option>
         </select>
-        {!check?.valid && <button style={btn(true)} disabled={!!busy || !battery || !(Number(price) > 0)} onClick={() => offer(false)}>{busy === 'check' ? 'Checking…' : 'Check with Amazon'}</button>}
+        {battery && battery !== 'none' && ([['wh', 'Watt-hours'], ['grams', 'Battery weight (g)'], ['count', 'Batteries'], ['cells', 'Cells']] as const).map(([k, t]) =>
+          <label key={k} style={tick}>{t}<input type="number" min={0} step="any" aria-label={t} style={{ ...field, minWidth: 74, width: 74 }} value={info[k]} onChange={e => { setInfo({ ...info, [k]: e.target.value }); setCheck(null); }} /></label>)}
+        {battery && battery !== 'none' && <span style={{ ...hint, flexBasis: '100%' }}>{fromPage ? "Filled from Amazon's page. Check it with the box." : 'See the label or the box.'} Only mAh given? Watt-hours = mAh × 3.7 ÷ 1000.</span>}
+        {!check?.valid && <button style={btn(true)} disabled={!!busy || !battery || !infoDone || !(Number(price) > 0)} onClick={() => offer(false)}>{busy === 'check' ? 'Checking…' : 'Check with Amazon'}</button>}
         {check?.valid && <button style={btn(true)} disabled={!!busy || !st.liveAllowed} onClick={() => offer(true)}>{busy === 'send' ? 'Listing…' : 'List it'}</button>}
         {d?.product.mrp ? <span style={hint}>MRP {rs(d.product.mrp)}</span> : null}
       </div>}
