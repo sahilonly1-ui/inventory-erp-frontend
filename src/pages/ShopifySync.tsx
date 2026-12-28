@@ -13,9 +13,9 @@ import { FilterPill, FilterRow, SearchBox, TogglePill, DatePill, ClearPill, Filt
 type Tab = 'setup' | 'link' | 'site' | 'rules' | 'run' | 'holds' | 'new' | 'mismatch' | 'history';
 const STORE_LABEL: Record<string, string> = { amazon: 'Amazon', flipkart: 'Flipkart', reliance: 'Reliance Digital', croma: 'Croma', official: 'Brand site' };
 
-interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxChangePct: number; maxAgeHours: number; followOutOfStock?: boolean }
+interface Settings { shop: string | null; locationId: string | null; mode: 'off' | 'live'; stock: boolean; price: boolean; maxAgeHours: number; followOutOfStock?: boolean }
 interface RunSummary { runId: string; dry: boolean; trigger: string; at: string; linked: number; stockChanges: number; priceChanges: number; held: number; failed: number; skipped: number; ms: number }
-interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; optionalMissingScopes?: string[]; linked: number; pendingHolds: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
+interface Status { settings: Settings; shops: { shop: string; scope: string; updatedAt: string }[]; missingScopes: string[]; optionalMissingScopes?: string[]; linked: number; pendingHolds: number; belowCost?: number; lastRun: RunSummary | null; lastLiveRun: RunSummary | null; running: boolean; installUrl: string | null }
 interface Sug { variantId: string; score: number; why: string; name: string; sku: string | null; status: string }
 interface Cand { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; linked: null | { variantId: string; name: string; missing: boolean; check?: boolean; syncStock: boolean; syncPrice: boolean; adminUrl?: string | null; websiteUrl?: string | null; sku?: string | null; barcode?: string | null;
     /** Other ERP products (same phone, other EAN) whose stock is added here, and the total the website gets. */
@@ -100,7 +100,7 @@ export default function ShopifySync() {
 
   const s = st?.settings;
   const ready = !!(s?.shop && s.locationId && !st?.missingScopes.length);
-  const tabs: [Tab, string][] = [['link', `Link products${st ? ` (${st.linked})` : ''}`], ['site', 'Website products'], ['holds', `Price approvals${st?.pendingHolds ? ` (${st.pendingHolds})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
+  const tabs: [Tab, string][] = [['link', `Link products${st ? ` (${st.linked})` : ''}`], ['site', 'Website products'], ['holds', `Price approvals${(st?.pendingHolds ?? 0) + (st?.belowCost ?? 0) ? ` (${(st?.pendingHolds ?? 0) + (st?.belowCost ?? 0)})` : ''}`], ['new', 'New listings'], ['mismatch', '⚠ Mismatches'], ['history', '🕘 History']];
   const settingsTabs: [Tab, string][] = [['setup', 'Store & sync'], ['rules', 'Price rules'], ['run', 'Dry run & log']];
   const inSettings = settingsTabs.some(([k]) => k === tab);
 
@@ -141,7 +141,7 @@ export default function ShopifySync() {
       {st && tab === 'site' && <WebsiteTab enabled={!!s?.shop} onChange={load} />}
       {st && tab === 'rules' && <RulesTab />}
       {st && tab === 'run' && <RunTab st={st} ready={ready} reload={load} />}
-      {st && tab === 'holds' && <HoldsTab reload={load} />}
+      {st && tab === 'holds' && <><BelowCost reload={load} /><HoldsTab reload={load} /></>}
       {st && tab === 'new' && <NewListingsTab shop={st.settings.shop} />}
       {st && tab === 'history' && <HistoryTab />}
       {st && tab === 'mismatch' && <MismatchTab shop={st.settings.shop} mode={st.settings.mode} reload={load} goSetup={() => setTab('setup')} />}
@@ -154,7 +154,6 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
   const s = st.settings;
   const [shopInput, setShopInput] = useState('itecharena-com.myshopify.com');
   const [locs, setLocs] = useState<{ id: string; name: string; isActive: boolean }[] | null>(null);
-  const [pct, setPct] = useState(String(s.maxChangePct));
   const [age, setAge] = useState(String(s.maxAgeHours));
   useEffect(() => { if (s.shop) api<any[]>('/shopify/locations').then(setLocs).catch(() => setLocs(null)); }, [s.shop]);
   const backend = 'https://inventory-erp-backend-iplr.onrender.com';
@@ -209,11 +208,10 @@ function Setup({ st, busy, saveSettings, ready }: { st: Status; busy: string; sa
       <div style={card}>
         <div style={{ fontWeight: 800, marginBottom: 8 }}>Safety limits</div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
-          <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Hold a price drop bigger than <input value={pct} onChange={e => setPct(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> %</label>
           <label style={{ ...flagLabel, fontSize: 13, fontWeight: 400 }}>Ignore store prices older than <input value={age} onChange={e => setAge(e.target.value)} style={{ width: 56, padding: 5, height: 30 }} /> hours</label>
-          <button style={btn()} onClick={() => saveSettings({ maxChangePct: Number(pct), maxAgeHours: Number(age) })}>Save limits</button>
+          <button style={btn()} onClick={() => saveSettings({ maxAgeHours: Number(age) })}>Save</button>
         </div>
-        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Always held for approval: a drop bigger than the limit, below cost price, website has no price yet. A missing, unclear or old store price never changes the website. {s.followOutOfStock !== false ? 'A store showing the product out of stock: its price rises are followed, its lower prices never (not even for approval).' : 'A store showing the product out of stock is not followed — the website keeps its price (switch below).'}</div>
+        <div style={{ fontSize: 12.5, color: M.color.muted, marginTop: 8 }}>Price rises are applied without approval (above the ERP MRP, the website MRP follows the store page). Every price drop, however small, waits for your OK on Price approvals; so does a product with no website price yet. A missing, unclear or old store price never changes the website. {s.followOutOfStock !== false ? 'A store showing the product out of stock: its price rises are followed, its lower prices never (not even for approval).' : 'A store showing the product out of stock is not followed — the website keeps its price (switch below).'}</div>
         <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.stock} onChange={e => saveSettings({ stock: e.target.checked })} /> Sync stock</label>
           <label style={flagLabel}><input type="checkbox" style={tickBox} checked={s.price} onChange={e => saveSettings({ price: e.target.checked })} /> Sync prices</label>
@@ -684,6 +682,65 @@ const newMrpOf = (h: Hold): { mrp: number | null; fromStore: boolean } => {
   if (h.storeMrp && Math.round(h.storeMrp) > h.proposedPrice && h.storeMrp <= h.proposedPrice * 1.6) return { mrp: Math.round(h.storeMrp), fromStore: true };
   return { mrp: null, fromStore: false };
 };
+interface Below { productId: string; model: string; brand: string; price: number; cost: number; mrp: number | null; qty: number; store: string | null; storePrice: number | null; storeUrl: string | null; suggest: number; websiteUrl: string | null }
+/** On sale on the website below cost: Approve = the price is fine (not asked again for it), Reject = put another price. */
+function BelowCost({ reload }: { reload: () => void }) {
+  const [rows, setRows] = useState<Below[] | null>(null);
+  const [err, setErr] = useState('');
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [price, setPrice] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState('');
+  const load = () => api<Below[]>('/shopify/below-cost', {}, true, 120_000).then(r => { setRows(r); setErr(''); setSel(p => new Set([...p].filter(id => r.some(x => x.productId === id)))); }).catch(e => setErr(e?.message || 'Could not load'));
+  useEffect(() => { load(); }, []);
+  if (err) return <div style={{ ...card, color: M.color.bad }}>Below cost: {err} <button style={{ ...btn(), ...sm, marginLeft: 8 }} onClick={load}>Try again</button></div>;
+  if (!rows?.length) return null;
+  const newPrice = (r: Below) => Number(price[r.productId] ?? r.suggest);
+  const go = async (what: 'keep' | 'set', list: Below[]) => {
+    const lines = list.slice(0, 15).map(r => what === 'keep' ? `• ${r.model}: stays ${rs(r.price)} (cost ${rs(r.cost)})` : `• ${r.model}: ${rs(r.price)} → ${rs(newPrice(r))}`).join('\n') + (list.length > 15 ? `\n…and ${list.length - 15} more` : '');
+    if (!confirm(what === 'keep' ? `Keep selling below cost?\n\n${lines}\n\nNot asked again unless the price goes lower or the cost goes up.` : `Change the website price?\n\n${lines}`)) return;
+    setBusy(what === 'keep' ? 'Saving…' : 'Changing the website price…');
+    try {
+      const r = await api<{ done: number; failed: { productId: string; reason: string }[] }>(`/shopify/below-cost/${what}`, { method: 'POST', body: JSON.stringify({ items: list.map(x => ({ productId: x.productId, price: what === 'keep' ? x.price : newPrice(x) })) }) }, true, 180_000);
+      if (r.failed.length) alert(`${r.done} done, ${r.failed.length} not done:\n${r.failed.slice(0, 10).map(f => `• ${rows.find(x => x.productId === f.productId)?.model ?? f.productId}: ${f.reason}`).join('\n')}`);
+      setSel(new Set()); await load(); reload();
+    } catch (e: any) { alert(e?.message || 'Failed'); } finally { setBusy(''); }
+  };
+  const all = rows.every(r => sel.has(r.productId));
+  const picked = rows.filter(r => sel.has(r.productId));
+  return (
+    <div style={{ marginBottom: 18 }}>
+      <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', borderColor: '#fca5a5' }}>
+        <div style={{ flex: '1 1 260px', fontSize: 13, color: M.color.muted }}><b style={{ color: M.color.bad }}>{rows.length} product(s) on sale below cost.</b> Approve = this price is fine. Reject = put the new price shown (you can change it). They stay on sale until you decide.</div>
+        <button style={btn()} disabled={!!busy} onClick={() => setSel(all ? new Set() : new Set(rows.map(r => r.productId)))}>{all ? 'Clear selection' : `Select all (${rows.length})`}</button>
+        <button style={btn(true)} disabled={!!busy || !picked.length} onClick={() => go('keep', picked)}>Approve selected ({picked.length})</button>
+        <button style={btn(false, true)} disabled={!!busy || !picked.length} onClick={() => go('set', picked)}>Reject selected ({picked.length})</button>
+        {busy && <div style={{ width: '100%', fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
+      </div>
+      <div style={{ ...tableBox, maxHeight: '55vh' }}>
+        <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr><th style={{ ...th, width: 34 }}><input type="checkbox" style={tickBox} aria-label="Select all" checked={all} onChange={() => setSel(all ? new Set() : new Set(rows.map(r => r.productId)))} /></th>
+            {['Product', 'Website price', 'Cost', 'Loss', 'Brand’s price store', 'New price if rejected', ''].map((h, i) => <th key={i} style={th}>{h}</th>)}</tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.productId} style={sel.has(r.productId) ? { background: '#fff7ed' } : undefined}>
+              <td style={td}><input type="checkbox" style={tickBox} aria-label={`Select ${r.model}`} checked={sel.has(r.productId)} onChange={() => setSel(p => { const n = new Set(p); n.has(r.productId) ? n.delete(r.productId) : n.add(r.productId); return n; })} /></td>
+              <td style={td} data-label="Product"><b>{r.model}</b><div style={{ fontSize: 11.5, color: M.color.muted }}>{r.brand} · {r.qty} on the website</div>
+                {r.websiteUrl && <div style={{ fontSize: 12, marginTop: 2 }}><a href={r.websiteUrl} target="_blank" rel="noreferrer">View on website ↗</a></div>}</td>
+              <td style={td} data-label="Website price" data-short=""><b>{rs(r.price)}</b></td>
+              <td style={td} data-label="Cost" data-short="">{rs(Math.round(r.cost))}</td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }} data-label="Loss" data-short=""><b className="chg-down">−{rs(Math.round(r.cost - r.price))}</b>{r.qty > 1 && <div style={{ fontSize: 11.5, color: M.color.muted }}>each</div>}</td>
+              <td style={td} data-label="Brand’s price store">{r.storePrice ? <>{r.storeUrl ? <a href={r.storeUrl} target="_blank" rel="noreferrer">{STORE_LABEL[r.store!] ?? r.store} ↗</a> : STORE_LABEL[r.store!] ?? r.store} {rs(r.storePrice)}</> : <span style={{ color: M.color.muted }}>{r.store ? `${STORE_LABEL[r.store] ?? r.store}: no current price` : 'No price rule'}</span>}</td>
+              <td style={td} data-label="New price if rejected"><input type="number" inputMode="numeric" aria-label={`New price of ${r.model}`} value={price[r.productId] ?? String(r.suggest)} onChange={e => setPrice(p => ({ ...p, [r.productId]: e.target.value }))} style={{ ...field, minWidth: 100, width: 110 }} /></td>
+              <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                <button style={{ ...btn(true), ...sm, marginRight: 6 }} disabled={!!busy} onClick={() => go('keep', [r])}>Approve</button>
+                <button style={{ ...btn(false, true), ...sm }} disabled={!!busy} onClick={() => go('set', [r])}>Reject</button>
+              </td>
+            </tr>))}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function HoldsTab({ reload }: { reload: () => void }) {
   const [rows, setRows] = useState<Hold[] | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -722,7 +779,7 @@ function HoldsTab({ reload }: { reload: () => void }) {
   const ago = (iso?: string | null) => { if (!iso) return '—'; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000); return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
   const when = (iso?: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
   if (!rows) return <div style={card}>Loading…</div>;
-  if (!rows.length) return <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}><div style={{ flex: 1 }}>No price changes waiting. Price drops that break a safety rule show up here.</div><button style={btn()} disabled={!!busy} onClick={refresh}>⟳ Refresh</button></div>;
+  if (!rows.length) return <div style={{ ...card, display: 'flex', gap: 10, alignItems: 'center' }}><div style={{ flex: 1 }}>No price changes waiting. Every price drop comes here for your OK first.</div><button style={btn()} disabled={!!busy} onClick={refresh}>⟳ Refresh</button></div>;
   const all = rows.length > 0 && rows.every(h => sel.has(h.productId));
   const toggle = (id: string) => setSel(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   return (
