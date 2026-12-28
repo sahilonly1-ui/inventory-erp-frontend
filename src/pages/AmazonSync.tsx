@@ -410,6 +410,7 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
   const [colour, setColour] = useState('');
   const [inside, setInside] = useState('');
   const [can, setCan] = useState(false);
+  const phone = useIsPhone();
   const clear = () => { setMatch(''); setBrand(''); setMemory(''); setColour(''); setInside(''); setCan(false); };
   const search = async (o: { q?: string; by?: 'ean' | 'name' } = {}) => {
     setBusy('find'); setErr('');
@@ -502,7 +503,7 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
           </label>);
       })}
       {d?.next && <button style={{ ...btn(), marginTop: 10 }} disabled={!!busy} onClick={more}>{busy === 'more' ? 'Loading…' : 'More results'}</button>}
-      {chosen && <div style={{ ...footer, display: 'block' }}><OfferForm key={chosen.asin} p={p} page={{ asin: chosen.asin, productType: chosen.productType, price: p.page?.asin === chosen.asin ? p.page.price : null }} st={st} onSent={() => { alert('Sent to Amazon. The new listing can take some minutes to appear.'); onDone(); }} /></div>}
+      {chosen && <div style={{ ...footer, display: 'block', ...(phone ? { position: 'static' as const } : {}) }}><OfferForm key={chosen.asin} p={p} page={{ asin: chosen.asin, productType: chosen.productType, price: p.page?.asin === chosen.asin ? p.page.price : null }} st={st} onSent={() => { alert('Sent to Amazon. The new listing can take some minutes to appear.'); onDone(); }} /></div>}
     </Dialog>
   );
 }
