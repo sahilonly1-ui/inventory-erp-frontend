@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
 import { useIsPhone, MSheet } from '../mobile/ui';
 import { currentFitZoom } from '../components/FitToScreen';
+import { brandsOf, categoriesOf, BLANK, type BrandCategoryPair } from '../lib/brandCategory';
 
 type Status = 'ACTIVE'|'INACTIVE'|'DISCONTINUED'|'OPEN_BOX_ONLY'|'BLOCKED';
 interface Brand    { id:string; name:string; }
@@ -1448,6 +1449,7 @@ export default function Products(){
   const [stats,setStats]=useState<Stats|null>(null);
   const [brands,setBrands]=useState<Brand[]>([]);
   const [categories,setCategories]=useState<Category[]>([]);
+  const [pairs,setPairs]=useState<BrandCategoryPair[]|null>(null);
   const [views,setViews]=useState<SavedView[]>([]);
   const [loading,setLoading]=useState(true);
   const [bgLoad,setBgLoad]=useState(false);
@@ -1510,12 +1512,18 @@ export default function Products(){
   const [sortBy,sortDir]=(sortKey+':desc').split(':') as [string,'asc'|'desc'];
 
   const loadMeta=useCallback(async()=>{
-    const [b,c,v,s]=await Promise.allSettled([api<Brand[]>('/products/brands/list'),api<Category[]>('/products/categories'),api<SavedView[]>('/products/views'),api<Stats>('/products/stats')]);
+    const [b,c,v,s,bc]=await Promise.allSettled([api<Brand[]>('/products/brands/list'),api<Category[]>('/products/categories'),api<SavedView[]>('/products/views'),api<Stats>('/products/stats'),api<BrandCategoryPair[]>('/products/brand-categories')]);
     if(b.status==='fulfilled'&&Array.isArray(b.value))setBrands(b.value);
     if(c.status==='fulfilled'&&Array.isArray(c.value))setCategories(c.value);
     if(v.status==='fulfilled'&&Array.isArray(v.value))setViews(v.value);
     if(s.status==='fulfilled'&&s.value)setStats(s.value as Stats);
+    if(bc.status==='fulfilled'&&Array.isArray(bc.value))setPairs(bc.value);
   },[]);
+
+  // Brand and Category filters are linked: picking one leaves only its related entries in the
+  // other. The value already picked always stays listed.
+  const brandOpts=useMemo(()=>{const ok=brandsOf(pairs,catF?[catF]:[]);return {list:brands.filter(b=>b.name===brandF||ok(b.name)),blank:brandF===BLANK||ok('')};},[pairs,brands,brandF,catF]);
+  const catOpts=useMemo(()=>{const ok=categoriesOf(pairs,brandF?[brandF===BLANK?'':brandF]:[]);return {list:categories.filter(c=>!c.parentId&&(c.id===catF||ok(c.id))),blank:catF===BLANK||ok('')};},[pairs,categories,brandF,catF]);
 
   const currentFilters=useMemo(()=>({
     search:search||undefined,brand:brandF||undefined,categoryId:catF||undefined,status:statusF||undefined,
@@ -1865,8 +1873,8 @@ export default function Products(){
           <MSheet title="Filter and sort" onClose={()=>setFilterSheet(false)}>
             <div style={{display:'grid',gap:14,padding:'6px 10px 4px'}}>
               {([['Sort by',sortKey,(v:string)=>setSortKey(v),SORT_OPTIONS.map(o=>[o.val,o.label])],
-                 ['Brand',brandF,(v:string)=>{setBrandF(v);setPage(1);},[['','All brands'],['__blank__','No brand'],...brands.map(b=>[b.name,b.name])]],
-                 ['Category',catF,(v:string)=>{setCatF(v);setPage(1);},[['','All categories'],['__blank__','No category'],...categories.filter(c=>!c.parentId).map(c=>[c.id,c.name])]],
+                 ['Brand',brandF,(v:string)=>{setBrandF(v);setPage(1);},[['','All brands'],...(brandOpts.blank?[[BLANK,'No brand']]:[]),...brandOpts.list.map(b=>[b.name,b.name])]],
+                 ['Category',catF,(v:string)=>{setCatF(v);setPage(1);},[['','All categories'],...(catOpts.blank?[[BLANK,'No category']]:[]),...catOpts.list.map(c=>[c.id,c.name])]],
                  ['Status',statusF,(v:string)=>{setStatusF(v);setPage(1);},[['','All statuses'],...(['ACTIVE','INACTIVE','DISCONTINUED','OPEN_BOX_ONLY','BLOCKED'] as Status[]).map(x=>[x,getStatusLabel(x)])]]] as [string,string,(v:string)=>void,string[][]][]).map(([l,v,fn,opts])=>(
                 <label key={l} style={{display:'block'}}>
                   <span style={{display:'block',fontSize:12,fontWeight:600,color:'#64748b',marginBottom:6}}>{l}</span>
@@ -1902,13 +1910,13 @@ export default function Products(){
           <div className="filter-row">
             <select className="f-select" value={brandF} onChange={e=>{setBrandF(e.target.value);setPage(1);}}>
               <option value="">All Brands</option>
-              <option value="__blank__">— No Brand —</option>
-              {brands.map(b=><option key={b.id} value={b.name}>{b.name}</option>)}
+              {brandOpts.blank&&<option value={BLANK}>— No Brand —</option>}
+              {brandOpts.list.map(b=><option key={b.id} value={b.name}>{b.name}</option>)}
             </select>
             <select className="f-select" value={catF} onChange={e=>{setCatF(e.target.value);setPage(1);}}>
               <option value="">All Categories</option>
-              <option value="__blank__">— No Category —</option>
-              {categories.filter(c=>!c.parentId).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+              {catOpts.blank&&<option value={BLANK}>— No Category —</option>}
+              {catOpts.list.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
             <select className="f-select" value={statusF} onChange={e=>{setStatusF(e.target.value);setPage(1);}}>
               <option value="">All Status</option>

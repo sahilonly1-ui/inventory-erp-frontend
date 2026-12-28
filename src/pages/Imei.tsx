@@ -3,6 +3,7 @@ import { saveFile, canvasToBlob } from '../native/download';
 import { useIsPhone, M, MCard, MPill, MEmpty, MSheet, MSheetOption } from '../mobile/ui';
 import { api, getAccessToken } from '../api/client';
 import { canScan, scanOnce, buzz } from '../native/scanner';
+import { brandsOf, categoriesOf, type BrandCategoryPair } from '../lib/brandCategory';
 
 // Pulls in the xlsx library — kept out of the main IMEI Tracker chunk since
 // most visits never open this modal.
@@ -176,6 +177,7 @@ export function Imei() {
   const [restoring,setRestoring] = useState(false);
   const isPhone = useIsPhone();
   const [allBrands,setAllBrands] = useState<string[]>([]);
+  const [pairs,setPairs] = useState<BrandCategoryPair[]|null>(null);
   const [showBulk,setShowBulk]   = useState(false);
   const [updatingId,setUpdatingId] = useState<string|null>(null);
   // Date picker for swiped/activated: { id, field: 'swiped'|'activated', date }
@@ -220,6 +222,10 @@ export function Imei() {
         const cs=await api<{id:string;name:string}[]>('/products/categories');
         setAllCategories(cs);
       }catch{ /* category filter simply won't offer options if this fails */ }
+    })();
+    (async()=>{
+      try{ setPairs(await api<BrandCategoryPair[]>('/imei/brand-categories')); }
+      catch{ /* without the pairs both filters list everything */ }
     })();
   },[]);
 
@@ -421,7 +427,7 @@ export function Imei() {
       const resp=await fetch(`${base}/reports/imei_filtered`,{
         method:'POST',
         headers:{'Content-Type':'application/json','Authorization':`Bearer ${getAccessToken()}`},
-        body:JSON.stringify({search:search||undefined,status:status||undefined,imeiType:imeiType||undefined,swiped:swiped||undefined,activated:activated||undefined,brand:brand||undefined}),
+        body:JSON.stringify({search:search||undefined,status:status||undefined,imeiType:imeiType||undefined,swiped:swiped||undefined,activated:activated||undefined,brand:brand||undefined,categoryId:categoryId||undefined}),
       });
       if(!resp.ok)throw new Error('Export failed');
       const blob=await resp.blob();
@@ -438,8 +444,12 @@ export function Imei() {
   const brandSource = allBrands.length
     ? allBrands
     : Array.from(new Set(items.map(i=>i.product?.brand||'').filter(Boolean))).sort();
-  const brandOptions:[string,string][] = [['','All Brands'],...brandSource.map(b=>[b,b] as [string,string])];
-  const categoryOptions:[string,string][] = [['','All Categories'],...allCategories.map(c=>[c.id,c.name] as [string,string])];
+  // Brand and Category are linked: picking one leaves only its related entries in the other.
+  // The value already picked always stays listed.
+  const brandOk = brandsOf(pairs, categoryId?[categoryId]:[]);
+  const catOk   = categoriesOf(pairs, brand?[brand]:[]);
+  const brandOptions:[string,string][] = [['','All Brands'],...brandSource.filter(b=>b===brand||brandOk(b)).map(b=>[b,b] as [string,string])];
+  const categoryOptions:[string,string][] = [['','All Categories'],...allCategories.filter(c=>c.id===categoryId||catOk(c.id)).map(c=>[c.id,c.name] as [string,string])];
 
   // Icons
   const IcoStatus    = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>;

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveFile, canvasToBlob } from '../native/download';
 import { useIsPhone, MSheet } from '../mobile/ui';
 import { api } from '../api/client';
+import { brandsOf, categoriesOf } from '../lib/brandCategory';
 
 interface Category  { id: string; name: string; }
 interface ReportRow {
@@ -22,10 +23,14 @@ const fmtDate = (d: Date) =>
 // Selected chips = solid colored, deselected = muted ghost pill.
 // No dropdown, no checkbox confusion — everything visible at once.
 function MultiSelect({
-  label, options, selected, onChange, getKey, getLabel,
+  label, options, allKeys, selected, onChange, getKey, getLabel,
 }: {
   label: string;
+  /** The entries offered now: those related to what is picked in the other filter. */
   options: any[];
+  /** Keys of every entry, including the ones not offered now. */
+  allKeys: string[];
+  /** Keys switched OFF (empty = no filter). */
   selected: Set<string>;
   onChange: (v: Set<string>) => void;
   getKey: (o: any) => string;
@@ -49,13 +54,16 @@ function MultiSelect({
 
   const toggle = (key: string) => {
     const next = new Set(selected);
+    // The first pick also switches off the entries not offered now; otherwise they would come
+    // back by themselves when the other filter changes.
+    if (!selected.size) { const shown = new Set(options.map(getKey)); allKeys.forEach(k => { if (!shown.has(k)) next.add(k); }); }
     next.has(key) ? next.delete(key) : next.add(key);
-    onChange(next);
+    onChange(options.every(o => !next.has(getKey(o))) ? new Set() : next);
   };
 
-  const activeCount = options.length - selected.size;
+  const activeCount = options.filter(o => !selected.has(getKey(o))).length;
   const isAll  = selected.size === 0;
-  const isNone = selected.size === options.length;
+  const isNone = !isAll && activeCount === 0;
   const visible = options.filter(o => getLabel(o).toLowerCase().includes(search.toLowerCase()));
 
   // Trigger button text + style
@@ -121,7 +129,7 @@ function MultiSelect({
                 border:'1.5px solid #bbf7d0', background:'#f0fdf4',
                 fontSize:11, fontWeight:700, color:'#16a34a', cursor:'pointer',
               }}>✓ All</button>
-              <button onClick={() => onChange(new Set(options.map(getKey)))} style={{
+              <button onClick={() => onChange(new Set([...allKeys, ...options.map(getKey)]))} style={{
                 flex:1, height:26, borderRadius:7,
                 border:'1.5px solid #fca5a5', background:'#fff1f2',
                 fontSize:11, fontWeight:700, color:'#dc2626', cursor:'pointer',
@@ -168,6 +176,9 @@ function MultiSelect({
           {/* Footer */}
           <div style={{ padding:'8px 14px', borderTop:'1px solid #f1f5f9', background:'#fafafa', fontSize:11, color:'#64748b', textAlign:'center' }}>
             {activeCount} of {options.length} selected · <span style={{ color:'#2563eb', cursor:'pointer', fontWeight:600 }} onClick={() => onChange(new Set())}>Reset</span>
+            {allKeys.length > options.length && (
+              <div style={{ marginTop:3, color:'#94a3b8' }}>{allKeys.length - options.length} not related to the selected {label === 'Brands' ? 'categories' : 'brands'} — hidden</div>
+            )}
           </div>
         </div>
       )}
@@ -247,8 +258,14 @@ export function StockReport() {
 
   // What the report is actually showing — used in the on-screen banner and in
   // the print / PNG headers, so anyone reading it knows which stock this is.
-  const selCats   = (data?.categories ?? []).filter(c => !exCats.has(c.id)).map(c => c.name);
-  const selBrands = (data?.brands ?? []).filter(b => !exBrands.has(b));
+  // The two filters are linked: each offers only entries related to what is picked in the other
+  // (rows are the products in stock). Nothing picked, or nothing filtered, offers everything.
+  const catOk     = categoriesOf(data?.rows ?? null, exBrands.size ? (data?.brands ?? []).filter(b => !exBrands.has(b)) : []);
+  const brandOk   = brandsOf(data?.rows ?? null, exCats.size ? (data?.categories ?? []).filter(c => !exCats.has(c.id)).map(c => c.id) : []);
+  const catOpts   = (data?.categories ?? []).filter(c => catOk(c.id));
+  const brandOpts = (data?.brands ?? []).filter(b => brandOk(b));
+  const selCats   = catOpts.filter(c => !exCats.has(c.id)).map(c => c.name);
+  const selBrands = brandOpts.filter(b => !exBrands.has(b));
   const allCats   = exCats.size === 0;
   const allBrands = exBrands.size === 0;
   const catTitle  = allCats ? 'All Categories' : (selCats.join(' + ') || 'No Categories');
@@ -565,7 +582,8 @@ th,td{border:.4pt solid #999;padding:1.5pt 3pt}
         {/* Multi-select: Categories */}
         <MultiSelect
           label="Categories"
-          options={data?.categories ?? []}
+          options={catOpts}
+          allKeys={(data?.categories ?? []).map(c => c.id)}
           selected={exCats}
           onChange={setExCats}
           getKey={c => c.id}
@@ -575,7 +593,8 @@ th,td{border:.4pt solid #999;padding:1.5pt 3pt}
         {/* Multi-select: Brands */}
         <MultiSelect
           label="Brands"
-          options={(data?.brands ?? []).map(b => ({ id:b, name:b }))}
+          options={brandOpts.map(b => ({ id:b, name:b }))}
+          allKeys={data?.brands ?? []}
           selected={exBrands}
           onChange={setExBrands}
           getKey={b => b.id}
