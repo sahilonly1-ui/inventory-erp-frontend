@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
+import { FilterPill, FilterRow, SearchBox, TogglePill, DatePill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 
 // ERP → Shopify sync (admin only). Nothing reaches the website until:
 //   1. the store is chosen and its location set,
@@ -279,7 +280,8 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   if (!data) return <div style={card}>Reading products from Shopify…</div>;
 
   const exact = (p: Cand) => !p.linked && p.suggestions[0]?.score >= 99;
-  const categories = [...new Set(data.products.map(p => p.category || '(no category)'))].sort();
+  // Categories follow the chosen brand, and brands the chosen category; what is picked stays listed.
+  const categories = [...new Set(data.products.filter(p => !brand || p.brand === brand || (p.category || '(no category)') === cat).map(p => p.category || '(no category)'))].sort();
   const brands = [...new Set(data.products.filter(p => !cat || (p.category || '(no category)') === cat).map(p => p.brand))].sort();
   const rows = data.products.filter(p => {
     if (filter === 'todo' && (p.linked || p.alsoIn || p.stock <= 0)) return false;
@@ -449,21 +451,15 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
   return (
     <>
     <div style={card}>
-      <div style={{ ...bar, marginBottom: 10 }}>
+      <SearchBox value={qtext} onChange={setQtext} placeholder="Search name, brand, EAN…" />
+      <FilterRow style={{ marginBottom: 10 }}>
         {([['todo', 'In stock, not linked'], ['exact', `Exact matches (${exactCount})`], ['linked', 'Linked'], ['check', `⚠ Check links (${checkCount})`], ['all', 'All']] as const).map(([k, l]) =>
-          <button key={k} style={{ ...btn(filter === k), ...sm }} onClick={() => setFilter(k)}>{l}</button>)}
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
-        <select value={cat} onChange={e => { setCat(e.target.value); setBrand(''); }} style={sel}>
-          <option value="">All categories</option>
-          {categories.map(c => <option key={c} value={c}>{c}</option>)}
-        </select>
-        <select value={brand} onChange={e => setBrand(e.target.value)} style={sel}>
-          <option value="">All brands</option>
-          {brands.map(b => <option key={b} value={b}>{b}</option>)}
-        </select>
-        <input placeholder="Search name / brand / EAN" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...field, minWidth: 240, maxWidth: 320 }} />
-        {(cat || brand || qtext) && <button style={{ ...btn(), ...sm }} onClick={() => { setCat(''); setBrand(''); setQtext(''); }}>Clear filters</button>}
+          <TogglePill key={k} on={filter === k} tone={k === 'check' ? 'amber' : undefined} onClick={() => setFilter(k)}>{l}</TogglePill>)}
+      </FilterRow>
+      <FilterRow style={{ marginBottom: 10 }}>
+        <FilterPill label="Category" value={cat} icon={FilterIcon.category} onChange={setCat} options={[['', 'All Categories'], ...categories.map(c => [c, c] as FilterOption)]} />
+        <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={[['', 'All Brands'], ...brands.map(b => [b, b] as FilterOption)]} />
+        {(cat || brand || qtext) && <ClearPill onClick={() => { setCat(''); setBrand(''); setQtext(''); }} />}
         <button style={{ ...btn(), ...sm }} disabled={refreshing} title="Read the website products again (after adding or changing products on Shopify)" onClick={() => load(true)}>
           {refreshing ? '⟳ Updating…' : '⟳ Refresh from Shopify'}
         </button>
@@ -473,7 +469,7 @@ function LinkTab({ enabled, onChange }: { enabled: boolean; onChange: () => void
           try { const r: any = await api('/shopify/links/confirm-exact', { method: 'POST' }, true, 120_000); await load(); onChange(); alert(`Linked ${r.linked}. Left for you to check: ${r.skipped}.`); }
           catch (e: any) { alert(e?.message || 'Failed'); }
         }}>✓ Link all exact matches</button>}
-      </div>
+      </FilterRow>
 
       {actionable > 0 && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '8px 10px', marginBottom: 8, background: nChosen || nCreate ? M.color.brandBg : '#f8fafc', borderRadius: 8, position: 'sticky', top: 0, zIndex: 2 }}>
@@ -854,7 +850,7 @@ function NewListingsTab({ shop }: { shop: string | null }) {
     <>
       <div style={card}>
         <div style={{ ...bar, marginBottom: 10 }}>
-          {VIEWS.map(([k, l]) => <button key={k} style={{ ...btn(view === k), ...sm }} onClick={() => setView(k)}>{l}</button>)}
+          {VIEWS.map(([k, l]) => <TogglePill key={k} on={view === k} onClick={() => setView(k)}>{l}</TogglePill>)}
           <button style={{ ...btn(), ...sm, marginLeft: 'auto' }} onClick={load}>⟳ Refresh</button>
         </div>
         <div style={hint}>Each listing is read from the brand’s store page (Price rules). If that page can’t be used — blocked, no photos, wrong model — the next store page of the same model on Market Prices is tried by itself: Flipkart → Amazon → Reliance → Croma → brand site. A listing waits for you only when a price needs your OK or no store page works.</div>
@@ -996,12 +992,11 @@ function MismatchTab({ shop, mode, reload, goSetup }: { shop: string | null; mod
           {chosen.length > 0 && <button style={btn()} disabled={!!busy} onClick={() => setSel(new Set())}>Clear selection</button>}
         </div>
         {busy && <div style={{ marginTop: 8, fontSize: 13, color: M.color.brand, fontWeight: 700 }}>{busy}</div>}
-        {data && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
-          <button style={{ ...btn(type === 'all'), ...sm }} onClick={() => setType('all')}>All ({total})</button>
-          {Object.entries(STOCK_VIEWS).map(([k, v]) => { const n = data.rows.filter(v.test).length; return n ? <button key={k} title={v.hint}
-            style={{ ...btn(type === k), ...sm, borderColor: type === k ? undefined : (k === 'web_more' ? '#fca5a5' : '#fcd34d') }} onClick={() => setType(k)}>{v.label} ({n})</button> : null; })}
-          {MM_ORDER.filter(k => data.counts[k]).map(k => <button key={k} style={{ ...btn(type === k), ...sm }} onClick={() => setType(k)}>{MM[k].label} ({data.counts[k]})</button>)}
-          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...field, marginLeft: 'auto', minWidth: 240, maxWidth: 320 }} />
+        {data && <SearchBox value={qtext} onChange={setQtext} placeholder="Search product…" style={{ marginTop: 12 }} />}
+        {data && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <TogglePill on={type === 'all'} onClick={() => setType('all')}>All ({total})</TogglePill>
+          {Object.entries(STOCK_VIEWS).map(([k, v]) => { const n = data.rows.filter(v.test).length; return n ? <TogglePill key={k} title={v.hint} on={type === k} tone={k === 'web_more' ? 'red' : 'amber'} onClick={() => setType(k)}>{v.label} ({n})</TogglePill> : null; })}
+          {MM_ORDER.filter(k => data.counts[k]).map(k => <TogglePill key={k} on={type === k} onClick={() => setType(k)}>{MM[k].label} ({data.counts[k]})</TogglePill>)}
         </div>}
       </div>
       {picking && <ErpPicker row={picking} onClose={() => setPicking(null)}
@@ -1163,15 +1158,15 @@ function HistoryTab() {
           <MPill tone="brand">{n('listing', 'applied')} listings</MPill>
           {(n('stock', 'failed') + n('price', 'failed')) > 0 && <MPill tone="bad">{n('stock', 'failed') + n('price', 'failed')} failed</MPill>}
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select style={sel} value={kind} onChange={e => setKind(e.target.value)}><option value="">All changes</option><option value="stock">Stock</option><option value="price">Price</option><option value="listing">Listings</option></select>
-          <select style={sel} value={status} onChange={e => setStatus(e.target.value)}><option value="">Done on the website</option><option value="failed">Failed (not done)</option></select>
-          <select style={sel} value={who} onChange={e => setWho(e.target.value)}><option value="">Done by ERP & on Shopify</option><option value="erp">Done by the ERP</option><option value="manual">Changed by hand on Shopify</option><option value="order">Website orders</option></select>
-          <input type="date" style={sel} value={day} onChange={e => setDay(e.target.value)} title="One day only" />
-          {day && <button style={{ ...btn(), ...sm }} onClick={() => setDay('')}>All days</button>}
-          <input placeholder="Search product…" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...sel, minWidth: 220, maxWidth: 'none', flex: '1 1 220px' }} />
-          <button style={btn()} disabled={loading} onClick={load}>⟳</button>
-        </div>
+        <SearchBox value={qtext} onChange={setQtext} placeholder="Search product…" />
+        <FilterRow>
+          <FilterPill label="Change" value={kind} icon={FilterIcon.type} onChange={setKind} options={[['', 'All Changes'], ['stock', 'Stock'], ['price', 'Price'], ['listing', 'Listings']]} />
+          <FilterPill label="Result" value={status} icon={FilterIcon.status} onChange={setStatus} options={[['', 'Done on the website'], ['failed', 'Failed (not done)']]} />
+          <FilterPill label="Done by" value={who} icon={FilterIcon.person} onChange={setWho} options={[['', 'ERP & Shopify'], ['erp', 'Done by the ERP'], ['manual', 'Changed by hand on Shopify'], ['order', 'Website orders']]} />
+          <DatePill value={day} onChange={setDay} title="One day only" />
+          {(kind || status || who || day || qtext) && <ClearPill onClick={() => { setKind(''); setStatus(''); setWho(''); setDay(''); setQtext(''); }} />}
+          <button style={{ ...btn(), ...sm, marginLeft: 'auto' }} disabled={loading} onClick={load}>⟳ Refresh</button>
+        </FilterRow>
       </div>
       {!rows ? <div style={card}>Loading…</div> : !rows.length ? <div style={card}>No changes on the website {day ? 'on this day' : 'yet'}{kind || status || qtext ? ' for this filter' : ''}.</div> :
         <div style={tableBox}>
@@ -1364,12 +1359,11 @@ function WebsiteTab({ enabled, onChange }: { enabled: boolean; onChange: () => v
   return (
     <>
       <div style={card}>
+        <SearchBox value={qtext} onChange={setQtext} placeholder="Search name, SKU, EAN, ERP product…" />
         <div style={{ ...bar, marginBottom: 10 }}>
-          {VIEWS.map(([k, l]) => <button key={k} style={{ ...btn(view === k), ...sm }} onClick={() => setView(k)}>{l}</button>)}
-          <select value={status} onChange={e => setStatus(e.target.value)} style={field}>
-            <option value="ACTIVE">Active on the website</option><option value="DRAFT">Draft</option><option value="ARCHIVED">Archived</option><option value="">Any status</option>
-          </select>
-          <input placeholder="Search name / SKU / EAN / ERP product" value={qtext} onChange={e => setQtext(e.target.value)} style={{ ...field, minWidth: 240, maxWidth: 320 }} />
+          {VIEWS.map(([k, l]) => <TogglePill key={k} on={view === k} onClick={() => setView(k)}>{l}</TogglePill>)}
+          <FilterPill label="Status" value={status} defaultValue="ACTIVE" icon={FilterIcon.status} onChange={setStatus}
+            options={[['ACTIVE', 'Active on the website'], ['DRAFT', 'Draft'], ['ARCHIVED', 'Archived'], ['', 'Any status']]} />
           <button style={{ ...btn(), ...sm, marginLeft: 'auto' }} disabled={busy} onClick={() => load(true)}>{busy ? 'Reading…' : '⟳ Refresh from Shopify'}</button>
         </div>
         <div style={hint}>{rows.length} variant(s) in {ordered.length} website product(s) · not linked = the sync never changes its stock or price · link it to the ERP product it is, or leave it (e.g. a product you don’t stock).</div>

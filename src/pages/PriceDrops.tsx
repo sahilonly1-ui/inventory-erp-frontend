@@ -12,7 +12,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { useIsPhone, M, MEmpty, mInput } from '../mobile/ui';
+import { useIsPhone, M, MEmpty } from '../mobile/ui';
+import { FilterPill, FilterRow, SearchBox, SortPill, TogglePill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 
 type StoreKey = 'amazon' | 'flipkart' | 'reliance' | 'croma' | 'official';
 const STORES: { key: StoreKey; label: string; color: string }[] = [
@@ -105,7 +106,7 @@ export default function PriceDrops() {
   useEffect(() => setLimit(60), [days, cat, brand, store, stock, minPct, sort, q]);
 
   // Options come from what dropped in this period, so every choice shows something.
-  const catOptions = useMemo(() => [...new Set((rows ?? []).map(r => r.category).filter(Boolean) as string[])].sort(), [rows]);
+  const catOptions = useMemo(() => [...new Set((rows ?? []).filter(r => !brand || r.brand === brand || r.category === cat).map(r => r.category).filter(Boolean) as string[])].sort(), [rows, brand, cat]);
   const brandOptions = useMemo(() => [...new Set((rows ?? []).filter(r => !cat || r.category === cat).map(r => r.brand).filter(Boolean) as string[])].sort(), [rows, cat]);
 
   // Everything but brand/store applied — the breakdowns are built from this.
@@ -169,11 +170,10 @@ export default function PriceDrops() {
 
   if (!isAdmin) return <MEmpty icon="🔒" title="Admins only" hint="Price drops are visible to the admin." />;
 
-  const sel: React.CSSProperties = { ...mInput, height: isPhone ? 44 : 40, minWidth: 0 };
   const maxBrand = Math.max(1, ...brandBars.map(b => b.n));
 
   return (
-    <div style={{ maxWidth: 1400, margin: '0 auto' }}>
+    <div style={{ padding: isPhone ? 12 : '20px 24px', maxWidth: 1400, width: '100%', boxSizing: 'border-box', margin: '0 auto' }}>
       {/* Header */}
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 14 }}>
         <div style={{ flex: '1 1 260px', minWidth: 0 }}>
@@ -183,13 +183,9 @@ export default function PriceDrops() {
             Stores just matching each other are left out, and so is anything out of stock.
           </div>
         </div>
-        <div style={isPhone ? { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 6, width: '100%' } : { display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {PERIODS.map(p => (
-            <button key={p.d} onClick={() => setDays(p.d)} style={{ ...btn(p.d === days), padding: isPhone ? 0 : '0 14px', fontSize: isPhone ? 12 : 13 }}>
-              {isPhone ? p.l.replace(' hours', 'h').replace(' days', 'd') : p.l}
-            </button>
-          ))}
-        </div>
+        <FilterRow style={{ gap: isPhone ? 6 : 8 }}>
+          {PERIODS.map(p => <TogglePill key={p.d} on={p.d === days} onClick={() => setDays(p.d)}>{isPhone ? p.l.replace(' hours', 'h').replace(' days', 'd') : p.l}</TogglePill>)}
+        </FilterRow>
       </div>
 
       {err && <div style={{ padding: '10px 14px', borderRadius: 10, background: M.color.badBg, border: '1px solid #fecaca', color: M.color.bad, fontSize: 13, marginBottom: 12 }}>
@@ -204,39 +200,19 @@ export default function PriceDrops() {
       </div>
 
       {/* Filters */}
-      <div style={{ background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 12, padding: 12, marginBottom: 14,
-        display: 'grid', gap: 8, gridTemplateColumns: isPhone ? 'minmax(0,1fr) minmax(0,1fr)' : 'minmax(0,2fr) repeat(6, minmax(0,1fr))' }}>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search product…" style={{ ...sel, gridColumn: isPhone ? '1 / -1' : undefined }} />
-        <select value={cat} onChange={e => { setCat(e.target.value); setBrand(''); }} style={sel}>
-          <option value="">All categories</option>
-          {catOptions.map(c => <option key={c} value={c}>{c}</option>)}
-        </select>
-        <select value={brand} onChange={e => setBrand(e.target.value)} style={sel}>
-          <option value="">All brands</option>
-          {brandOptions.map(b => <option key={b} value={b}>{b}</option>)}
-        </select>
-        <select value={store} onChange={e => setStore(e.target.value)} style={sel}>
-          <option value="">All stores</option>
-          {STORES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
-        </select>
-        <select value={stock} onChange={e => setStock(e.target.value as StockF)} style={sel}>
-          <option value="">Our stock: any</option>
-          <option value="have">We have stock</option>
-          <option value="none">We have no stock</option>
-        </select>
-        <select value={minPct} onChange={e => setMinPct(Number(e.target.value))} style={sel}>
-          <option value={0}>Any drop</option>
-          {[3, 5, 10, 15, 20].map(n => <option key={n} value={n}>{n}% or more</option>)}
-        </select>
-        <select value={sort} onChange={e => setSort(e.target.value as Sort)} style={sel}>
-          <option value="pct">Biggest % first</option>
-          <option value="amount">Biggest ₹ first</option>
-          <option value="new">Newest first</option>
-          <option value="price">Lowest price first</option>
-        </select>
+      <div className="filter-bar">
+        <SearchBox value={q} onChange={setQ} placeholder="Search product…" />
+        <FilterRow style={{ marginBottom: 10 }}>
+          <FilterPill label="Category" value={cat} icon={FilterIcon.category} onChange={setCat} options={[['', 'All Categories'], ...catOptions.map(c => [c, c] as FilterOption)]} />
+          <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={[['', 'All Brands'], ...brandOptions.map(b => [b, b] as FilterOption)]} />
+          <FilterPill label="Store" value={store} icon={FilterIcon.store} onChange={setStore} options={[['', 'All Stores'], ...STORES.map(x => [x.key, x.label] as FilterOption)]} />
+          <FilterPill label="Our stock" value={stock} icon={FilterIcon.stock} onChange={v => setStock(v as StockF)} options={[['', 'Any'], ['have', 'We have stock'], ['none', 'We have no stock']]} />
+          <FilterPill label="Drop" value={String(minPct)} defaultValue="0" icon={FilterIcon.drop} onChange={v => setMinPct(Number(v))} options={[['0', 'Any drop'], ...[3, 5, 10, 15, 20].map(n => [String(n), `${n}% or more`] as FilterOption)]} />
+          <SortPill value={sort} onChange={v => setSort(v as Sort)} defaultValue="pct" options={[['pct', 'Biggest % first'], ['amount', 'Biggest ₹ first'], ['new', 'Newest first'], ['price', 'Lowest price first']]} />
+          {filtersOn && <ClearPill onClick={clear} />}
+        </FilterRow>
         <div data-keep-row style={{ gridColumn: '1 / -1', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12.5, color: M.color.muted }}>
           <span style={{ flex: 1, minWidth: 0 }}>Showing <b style={{ color: M.color.ink }}>{shown.length}</b> of {rows?.length ?? 0} products</span>
-          {filtersOn && <button onClick={clear} style={{ ...btn(), height: 32 }}>✕ Clear filters</button>}
           <button onClick={exportCsv} disabled={!shown.length} style={{ ...btn(), height: 32 }}>⬇ Export</button>
         </div>
       </div>

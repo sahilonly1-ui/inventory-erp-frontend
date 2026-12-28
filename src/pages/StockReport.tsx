@@ -3,6 +3,7 @@ import { saveFile, canvasToBlob } from '../native/download';
 import { useIsPhone, MSheet } from '../mobile/ui';
 import { api } from '../api/client';
 import { brandsOf, categoriesOf } from '../lib/brandCategory';
+import { ClearPill, DatePill, FilterIcon, pillStyle } from '../components/Filters';
 
 interface Category  { id: string; name: string; }
 interface ReportRow {
@@ -67,27 +68,17 @@ function MultiSelect({
   const visible = options.filter(o => getLabel(o).toLowerCase().includes(search.toLowerCase()));
 
   // Trigger button text + style
-  const triggerLabel = isAll ? `All ${label}` : isNone ? `No ${label}` : `${activeCount} / ${options.length}`;
-  const triggerStyle: React.CSSProperties = {
-    height: 32, padding: '0 11px',
-    border: isNone ? '1.5px solid #fca5a5' : isAll ? '1.5px solid #bbf7d0' : '1.5px solid #93c5fd',
-    borderRadius: 20,
-    background: isNone ? '#fff1f2' : isAll ? '#f0fdf4' : '#eff6ff',
-    color: isNone ? '#dc2626' : isAll ? '#16a34a' : '#1d4ed8',
-    fontSize: 12, fontWeight: 700, cursor: 'pointer',
-    display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap',
-  };
+  const triggerLabel = isAll ? `All ${label}` : isNone ? `No ${label}` : `${label} · ${activeCount} of ${options.length}`;
+  // Same pill as every other filter (components/Filters): blue while it filters, red for none.
+  const triggerStyle: React.CSSProperties = pillStyle(!isAll, isNone ? 'red' : 'blue');
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       {/* Trigger pill */}
       <button onClick={() => setOpen(o => !o)} style={isPhone ? { ...triggerStyle, width: '100%', justifyContent: 'center', height: 40 } : triggerStyle}>
-        <span style={{ fontSize: 10, opacity: .7, letterSpacing: '.04em' }}>{label.toUpperCase()}</span>
+        <span style={{ color: isAll ? '#94a3b8' : 'inherit', display: 'flex' }}>{label === 'Brands' ? FilterIcon.brand : FilterIcon.category}</span>
         <span>{triggerLabel}</span>
-        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"
-          style={{ opacity:.6, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>
-          <path d="m6 9 6 6 6-6"/>
-        </svg>
+        <span style={{ fontSize: 9, marginLeft: 2, opacity: .7 }}>▼</span>
       </button>
 
       {/* Dropdown */}
@@ -190,6 +181,10 @@ function MultiSelect({
 // instantly with them while a fresh copy loads behind.
 let memo: { data: ReportData; exCats: Set<string>; exBrands: Set<string>; at: Date } | null = null;
 
+// The report opens on, and Reset goes back to, Smartphones + Tabs with every brand.
+const defaultExCats = (cats: Category[]) =>
+  new Set(cats.filter(c => !/smartphone|tab/i.test(c.name)).map(c => c.id));
+
 export function StockReport() {
   const [data,        setData]        = useState<ReportData|null>(() => memo?.data ?? null);
   const [exCats,      setExCats]      = useState<Set<string>>(() => memo?.exCats ?? new Set()); // excluded categories
@@ -224,13 +219,7 @@ export function StockReport() {
       // On first load, default to showing only Smartphones + Tabs
       if (!defaultApplied.current) {
         defaultApplied.current = true;
-        const nonDefault = r.categories
-          .filter(c => {
-            const n = c.name.toLowerCase();
-            return !n.includes('smartphone') && !n.includes('tab');
-          })
-          .map(c => c.id);
-        if (nonDefault.length > 0) setExCats(new Set(nonDefault));
+        setExCats(defaultExCats(r.categories));
       }
     } catch (e: any) { if (!quiet) alert('Failed to load: ' + e.message); }
     finally { setLoading(false); }
@@ -267,6 +256,8 @@ export function StockReport() {
   const selCats   = catOpts.filter(c => !exCats.has(c.id)).map(c => c.name);
   const selBrands = brandOpts.filter(b => !exBrands.has(b));
   const allCats   = exCats.size === 0;
+  const defaultCats = defaultExCats(data?.categories ?? []);
+  const isDefault = exBrands.size === 0 && exCats.size === defaultCats.size && [...exCats].every(id => defaultCats.has(id));
   const allBrands = exBrands.size === 0;
   const catTitle  = allCats ? 'All Categories' : (selCats.join(' + ') || 'No Categories');
   const brandLine = allBrands ? 'All Brands' : (selBrands.join(', ') || 'No Brands');
@@ -601,34 +592,11 @@ th,td{border:.4pt solid #999;padding:1.5pt 3pt}
           getLabel={b => b.name}
         />
 
-        {(exCats.size > 0 || exBrands.size > 0) && (
-          <button onClick={() => { setExCats(new Set()); setExBrands(new Set()); }}
-            style={{ gridColumn: isPhone ? '1 / -1' : undefined, height:34, padding:'0 12px', border:'1px solid #fca5a5', borderRadius:8, background:'#fef2f2', fontSize:12, color:'#dc2626', cursor:'pointer', fontWeight:600 }}>
-            ✕ Reset
-          </button>
-        )}
+        {!isDefault && <div style={{ gridColumn: isPhone ? '1 / -1' : undefined }}><ClearPill onClick={() => { setExCats(defaultCats); setExBrands(new Set()); }}>Reset</ClearPill></div>}
 
         {/* As-of date. Empty means live stock; a past date rebuilds the
             position from the movement history for that day. */}
-        <input
-          type="date"
-          value={asOf}
-          max={new Date().toISOString().slice(0, 10)}
-          onChange={e => setAsOf(e.target.value)}
-          title="Show stock as it stood on this date"
-          style={{ height:34, padding:'0 8px', border:`1px solid ${asOf ? '#f59e0b' : '#e2e8f0'}`,
-                   borderRadius:8, background: asOf ? '#fffbeb' : '#fff', fontSize:12,
-                   color:'#0f172a', cursor:'pointer',
-                   // Sized to its content. Without an explicit width it stretches
-                   // to fill the toolbar row and dwarfs every control beside it.
-                   width: isPhone ? '100%' : 150, flex:'0 0 auto', boxSizing:'border-box', minHeight: isPhone ? 40 : undefined }}
-        />
-        {asOf && (
-          <button onClick={() => setAsOf('')}
-            style={{ gridColumn: isPhone ? '1 / -1' : undefined, height:34, padding:'0 12px', border:'1px solid #fde68a', borderRadius:8, background:'#fffbeb', fontSize:12, color:'#92400e', cursor:'pointer', fontWeight:600 }}>
-            ← Live stock
-          </button>
-        )}
+        <DatePill value={asOf} max={new Date().toISOString().slice(0, 10)} onChange={setAsOf} title="Show stock as it stood on this date (✕ = live stock)" />
 
         <button onClick={() => load()} disabled={loading}
           style={{ height:34, padding:'0 12px', border:'1px solid #e2e8f0', borderRadius:8, background:'#fff', fontSize:12, color:'#64748b', cursor:'pointer' }}>

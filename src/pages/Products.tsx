@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
 import { useIsPhone, MSheet } from '../mobile/ui';
 import { currentFitZoom } from '../components/FitToScreen';
+import { FilterPill, FilterRow, SearchBox, SortPill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 import { brandsOf, categoriesOf, BLANK, type BrandCategoryPair } from '../lib/brandCategory';
 
 type Status = 'ACTIVE'|'INACTIVE'|'DISCONTINUED'|'OPEN_BOX_ONLY'|'BLOCKED';
@@ -1485,7 +1486,6 @@ export default function Products(){
   });
   const [drawer,setDrawer]=useState<string|null>(null);
   const isPhone=useIsPhone();
-  const [filterSheet,setFilterSheet]=useState(false);
   const [showBrandMaster,setShowBrandMaster]=useState(false);
   const [showCatMaster,setShowCatMaster]=useState(false);
   const [showAddProduct,setShowAddProduct]=useState(false);
@@ -1843,90 +1843,23 @@ export default function Products(){
           ))}
         </div>
 
-        {/* Phone: search + a Filters button that opens a bottom sheet, and
-            one-tap stock chips. Same state as the desktop bar below. */}
-        {isPhone&&(
-          <div style={{marginBottom:10}}>
-            <div data-keep-row style={{display:'flex',gap:8}}>
-              <div className="search-wrap" style={{flex:1}}>
-                <span className="search-icon"><svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg></span>
-                <input className="search-input" style={{height:44,borderRadius:12,background:'#fff'}} placeholder="Search EAN, product, brand…" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}} inputMode="search" enterKeyHint="search"/>
-              </div>
-              <button onClick={()=>setFilterSheet(true)} aria-label="Filters and sort"
-                style={{height:44,padding:'0 14px',border:`1px solid ${(brandF||catF||statusF)?'#2563eb':'#e2e8f0'}`,borderRadius:12,background:(brandF||catF||statusF)?'#eff6ff':'#fff',color:(brandF||catF||statusF)?'#1d4ed8':'#475467',fontSize:14,fontWeight:600,display:'flex',alignItems:'center',gap:6}}>
-                <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
-                Filters{[brandF,catF,statusF].filter(Boolean).length>0&&` · ${[brandF,catF,statusF].filter(Boolean).length}`}
-              </button>
-            </div>
-            <div className="chip-row" data-keep-row style={{marginTop:10}}>
-              {([['All',!lowStock&&!outOfStock&&!withStock,()=>{setLowStock(false);setOutOfStock(false);setWithStock(false);setPage(1);}],
-                 ['With stock',withStock,()=>{setWithStock(v=>!v);setLowStock(false);setOutOfStock(false);setPage(1);}],
-                 ['Low stock (<3)',lowStock,()=>{setLowStock(v=>!v);setOutOfStock(false);setWithStock(false);setPage(1);}],
-                 ['Zero stock',outOfStock,()=>{setOutOfStock(v=>!v);setLowStock(false);setWithStock(false);setPage(1);}]] as const).map(([l,on,fn])=>(
-                <button key={l} onClick={fn} style={{height:36,padding:'0 14px',borderRadius:18,border:`1px solid ${on?'#2563eb':'#e2e8f0'}`,background:on?'#2563eb':'#fff',color:on?'#fff':'#475467',fontSize:13,fontWeight:600,whiteSpace:'nowrap'}}>{l}</button>
-              ))}
-              {hasF&&<button onClick={reset} style={{height:36,padding:'0 12px',borderRadius:18,border:'1px solid #fecaca',background:'#fef2f2',color:'#dc2626',fontSize:13,fontWeight:600}}>Clear</button>}
-            </div>
-          </div>
-        )}
-        {isPhone&&filterSheet&&(
-          <MSheet title="Filter and sort" onClose={()=>setFilterSheet(false)}>
-            <div style={{display:'grid',gap:14,padding:'6px 10px 4px'}}>
-              {([['Sort by',sortKey,(v:string)=>setSortKey(v),SORT_OPTIONS.map(o=>[o.val,o.label])],
-                 ['Brand',brandF,(v:string)=>{setBrandF(v);setPage(1);},[['','All brands'],...(brandOpts.blank?[[BLANK,'No brand']]:[]),...brandOpts.list.map(b=>[b.name,b.name])]],
-                 ['Category',catF,(v:string)=>{setCatF(v);setPage(1);},[['','All categories'],...(catOpts.blank?[[BLANK,'No category']]:[]),...catOpts.list.map(c=>[c.id,c.name])]],
-                 ['Status',statusF,(v:string)=>{setStatusF(v);setPage(1);},[['','All statuses'],...(['ACTIVE','INACTIVE','DISCONTINUED','OPEN_BOX_ONLY','BLOCKED'] as Status[]).map(x=>[x,getStatusLabel(x)])]]] as [string,string,(v:string)=>void,string[][]][]).map(([l,v,fn,opts])=>(
-                <label key={l} style={{display:'block'}}>
-                  <span style={{display:'block',fontSize:12,fontWeight:600,color:'#64748b',marginBottom:6}}>{l}</span>
-                  <select value={v} onChange={e=>fn(e.target.value)} style={{width:'100%',height:46,padding:'0 12px',border:'1px solid #d0d5dd',borderRadius:12,background:'#fff',fontSize:16,color:'#0f172a'}}>
-                    {opts.map(([ov,ol])=><option key={ov} value={ov}>{ol}</option>)}
-                  </select>
-                </label>
-              ))}
-              <div data-keep-row style={{display:'flex',gap:10,marginTop:4}}>
-                <button onClick={()=>{reset();}} style={{flex:1,height:46,border:'1px solid #e2e8f0',borderRadius:12,background:'#fff',fontSize:15,fontWeight:600,color:'#475467'}}>Reset</button>
-                <button onClick={()=>setFilterSheet(false)} style={{flex:2,height:46,border:'none',borderRadius:12,background:'#2563eb',color:'#fff',fontSize:15,fontWeight:700}}>
-                  Show {products?products.total.toLocaleString('en-IN'):''} products
-                </button>
-              </div>
-            </div>
-          </MSheet>
-        )}
-
-        {/* Search + Sort row */}
-        <div className="filter-bar" style={isPhone?{display:'none'}:undefined}>
-          <div className="search-row">
-            <div className="search-wrap">
-              <span className="search-icon"><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg></span>
-              <input className="search-input" placeholder="Search EAN, product name, brand, category…" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>
-            </div>
-            <select className="f-select" value={sortKey} onChange={e=>setSortKey(e.target.value)} style={{maxWidth:190,marginLeft:'auto'}}>
-              {SORT_OPTIONS.map(o=><option key={o.val} value={o.val}>{o.label}</option>)}
-            </select>
-            {hasF&&<button className="f-clear" onClick={reset}>✕ Clear</button>}
-          </div>
-
-          {/* Filter chips */}
-          <div className="filter-row">
-            <select className="f-select" value={brandF} onChange={e=>{setBrandF(e.target.value);setPage(1);}}>
-              <option value="">All Brands</option>
-              {brandOpts.blank&&<option value={BLANK}>— No Brand —</option>}
-              {brandOpts.list.map(b=><option key={b.id} value={b.name}>{b.name}</option>)}
-            </select>
-            <select className="f-select" value={catF} onChange={e=>{setCatF(e.target.value);setPage(1);}}>
-              <option value="">All Categories</option>
-              {catOpts.blank&&<option value={BLANK}>— No Category —</option>}
-              {catOpts.list.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-            <select className="f-select" value={statusF} onChange={e=>{setStatusF(e.target.value);setPage(1);}}>
-              <option value="">All Status</option>
-              {(['ACTIVE','INACTIVE','DISCONTINUED','OPEN_BOX_ONLY','BLOCKED'] as Status[]).map(s=><option key={s} value={s}>{getStatusLabel(s)}</option>)}
-            </select>
-            <button className={`f-toggle${lowStock?' on-warn':''}`} onClick={()=>{setLowStock(v=>!v);setOutOfStock(false);setPage(1);}}>⚠ Low Stock (&lt;3)</button>
-            <button className={`f-toggle${outOfStock?' on-err':''}`} onClick={()=>{setOutOfStock(v=>!v);setLowStock(false);setPage(1);}}>🚫 Zero Stock</button>
-          </div>
+        {/* Search + filters: same design as every other list (components/Filters) */}
+        <div className="filter-bar">
+          <SearchBox value={search} onChange={v=>{setSearch(v);setPage(1);}} placeholder="Search EAN, product name, brand, category…"/>
+          <FilterRow>
+            <FilterPill label="Brand" value={brandF} icon={FilterIcon.brand} onChange={v=>{setBrandF(v);setPage(1);}}
+              options={[['','All Brands'],...(brandOpts.blank?[[BLANK,'— No Brand —'] as FilterOption]:[]),...brandOpts.list.map(b=>[b.name,b.name] as FilterOption)]}/>
+            <FilterPill label="Category" value={catF} icon={FilterIcon.category} onChange={v=>{setCatF(v);setPage(1);}}
+              options={[['','All Categories'],...(catOpts.blank?[[BLANK,'— No Category —'] as FilterOption]:[]),...catOpts.list.map(c=>[c.id,c.name] as FilterOption)]}/>
+            <FilterPill label="Status" value={statusF} icon={FilterIcon.status} onChange={v=>{setStatusF(v);setPage(1);}}
+              options={[['','All Status'],...(['ACTIVE','INACTIVE','DISCONTINUED','OPEN_BOX_ONLY','BLOCKED'] as Status[]).map(x=>[x,'● '+getStatusLabel(x)] as FilterOption)]}/>
+            <FilterPill label="Stock" value={withStock?'with':lowStock?'low':outOfStock?'zero':''} icon={FilterIcon.stock}
+              onChange={v=>{setWithStock(v==='with');setLowStock(v==='low');setOutOfStock(v==='zero');setPage(1);}}
+              options={[['','All Stock'],['with','With Stock'],['low','Low Stock (<3)'],['zero','Zero Stock']]}/>
+            <SortPill value={sortKey} onChange={setSortKey} defaultValue={SORT_OPTIONS[0].val} options={SORT_OPTIONS.map(o=>[o.val,o.label] as FilterOption)}/>
+            {hasF&&<ClearPill onClick={reset}/>}
+          </FilterRow>
         </div>
-
 
         {/* Bulk edit bar - only when items selected */}
         {sel.size>0&&(

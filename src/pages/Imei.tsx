@@ -3,6 +3,7 @@ import { saveFile, canvasToBlob } from '../native/download';
 import { useIsPhone, M, MCard, MPill, MEmpty, MSheet, MSheetOption } from '../mobile/ui';
 import { api, getAccessToken } from '../api/client';
 import { canScan, scanOnce, buzz } from '../native/scanner';
+import { FilterPill, FilterRow, ClearPill, FilterIcon } from '../components/Filters';
 import { brandsOf, categoriesOf, type BrandCategoryPair } from '../lib/brandCategory';
 
 // Pulls in the xlsx library — kept out of the main IMEI Tracker chunk since
@@ -39,93 +40,6 @@ const TYPE_META: Record<string,{label:string;bg:string;color:string}> = {
 // calendar day identical to what was entered, on any device in any timezone.
 const fmt     = (s:string) => new Date(s).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
 const fmtTime = (s:string) => new Date(s).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
-
-// ── Filter Pill ────────────────────────────────────────────────────────────────
-function FilterPill({
-  label, value, options, onChange, icon,
-}:{
-  label:string;
-  value:string;
-  options:[string,string][];
-  onChange:(v:string)=>void;
-  icon:React.ReactNode;
-}){
-  const [open,setOpen]=useState(false);
-  const ref=useRef<HTMLDivElement>(null);
-  const phone=useIsPhone();
-  useEffect(()=>{
-    // On a phone the options live in a sheet outside this element, so an
-    // outside-click here would close it before the tap on an option lands.
-    if(phone) return;
-    const fn=(e:MouseEvent)=>{if(ref.current&&!ref.current.contains(e.target as Node))setOpen(false);};
-    document.addEventListener('mousedown',fn);
-    return()=>document.removeEventListener('mousedown',fn);
-  },[phone]);
-
-  const active = value!=='';
-  const displayLabel = value ? options.find(([v])=>v===value)?.[1] || label : label;
-
-  return(
-    <div ref={ref} style={{position:'relative'}}>
-      <button onClick={()=>setOpen(o=>!o)} style={{
-        display:'flex',alignItems:'center',gap:6,
-        height:34,padding:'0 12px',
-        border:`1.5px solid ${active?'#2563eb':'#e2e8f0'}`,
-        borderRadius:20,
-        background:active?'#eff6ff':'#fff',
-        color:active?'#1d4ed8':'#64748b',
-        fontSize:12,fontWeight:active?700:500,
-        cursor:'pointer',whiteSpace:'nowrap',
-        transition:'all .15s',
-      }}>
-        <span style={{color:active?'#2563eb':'#94a3b8',display:'flex',alignItems:'center'}}>{icon}</span>
-        <span>{displayLabel}</span>
-        {active && (
-          <span onClick={e=>{e.stopPropagation();onChange('');}} style={{
-            marginLeft:2,width:14,height:14,borderRadius:'50%',
-            background:'#bfdbfe',color:'#1d4ed8',
-            display:'flex',alignItems:'center',justifyContent:'center',
-            fontSize:9,fontWeight:800,lineHeight:1,
-          }}>✕</span>
-        )}
-        {!active && <span style={{fontSize:9,color:'#94a3b8',marginLeft:2}}>▼</span>}
-      </button>
-      {open && phone && (
-        <MSheet title={label} onClose={()=>setOpen(false)}>
-          {options.map(([v,l])=>(
-            <MSheetOption key={v} label={l.replace(/^● /,'')} selected={value===v} onClick={()=>{onChange(v);setOpen(false);}}/>
-          ))}
-        </MSheet>
-      )}
-      {open && !phone && (
-        <div style={{
-          position:'absolute',top:'calc(100% + 6px)',left:0,zIndex:300,
-          background:'#fff',border:'1px solid #e2e8f0',borderRadius:10,
-          boxShadow:'0 8px 24px rgba(0,0,0,.1)',minWidth:170,
-          // A long list (Brand, and now Category) ran off the bottom of the
-          // screen with no way to reach the rest — capped and made scrollable.
-          maxHeight:320,overflowY:'auto',overscrollBehavior:'contain',
-        }}>
-          {options.map(([v,l])=>(
-            <button key={v} onClick={()=>{onChange(v);setOpen(false);}} style={{
-              display:'flex',alignItems:'center',gap:8,
-              width:'100%',padding:'9px 14px',border:'none',textAlign:'left',
-              background:value===v?'#eff6ff':'#fff',
-              color:value===v?'#1d4ed8':'#374151',
-              fontSize:12,fontWeight:value===v?700:400,cursor:'pointer',
-              borderBottom:'1px solid #f8fafc',
-            }}>
-              {value===v && <span style={{color:'#2563eb',fontSize:10}}>✓</span>}
-              {value!==v && <span style={{width:10,display:'inline-block'}}/>}
-              {l}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 
 /**
  * One swipe/activation control as a full-width row.
@@ -451,13 +365,6 @@ export function Imei() {
   const brandOptions:[string,string][] = [['','All Brands'],...brandSource.filter(b=>b===brand||brandOk(b)).map(b=>[b,b] as [string,string])];
   const categoryOptions:[string,string][] = [['','All Categories'],...allCategories.filter(c=>c.id===categoryId||catOk(c.id)).map(c=>[c.id,c.name] as [string,string])];
 
-  // Icons
-  const IcoStatus    = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>;
-  const IcoType      = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>;
-  const IcoSwiped    = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>;
-  const IcoActivated = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>;
-  const IcoBrand     = <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>;
-
   const thS:React.CSSProperties = {
     padding:'10px 14px',textAlign:'left',fontSize:10,fontWeight:700,
     color:'#64748b',textTransform:'uppercase',letterSpacing:'.07em',
@@ -558,10 +465,10 @@ export function Imei() {
           )}
         </div>
 
-        {/* Filter pills row — one sideways-scrolling line on a phone */}
-        <div className={isPhone?'chip-row':undefined} data-keep-row style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+        {/* Filter pills row */}
+        <FilterRow>
           <FilterPill
-            label="Status" value={status} icon={IcoStatus}
+            label="Status" value={status} icon={FilterIcon.status}
             onChange={v=>onFilterChange('status',v)}
             options={[
               ['','All Status'],
@@ -575,7 +482,7 @@ export function Imei() {
             ]}
           />
           <FilterPill
-            label="IMEI Type" value={imeiType} icon={IcoType}
+            label="IMEI Type" value={imeiType} icon={FilterIcon.type}
             onChange={v=>onFilterChange('imeiType',v)}
             options={[
               ['','All Types'],
@@ -586,7 +493,7 @@ export function Imei() {
             ]}
           />
           <FilterPill
-            label="Swiped" value={swiped} icon={IcoSwiped}
+            label="Swiped" value={swiped} icon={FilterIcon.swiped}
             onChange={v=>onFilterChange('swiped',v)}
             options={[
               ['','All'],
@@ -595,7 +502,7 @@ export function Imei() {
             ]}
           />
           <FilterPill
-            label="Activated" value={activated} icon={IcoActivated}
+            label="Activated" value={activated} icon={FilterIcon.activated}
             onChange={v=>onFilterChange('activated',v)}
             options={[
               ['','All'],
@@ -604,25 +511,17 @@ export function Imei() {
             ]}
           />
           <FilterPill
-            label="Brand" value={brand} icon={IcoBrand}
+            label="Brand" value={brand} icon={FilterIcon.brand}
             onChange={v=>onFilterChange('brand',v)}
             options={brandOptions}
           />
           <FilterPill
-            label="Category" value={categoryId} icon={IcoBrand}
+            label="Category" value={categoryId} icon={FilterIcon.category}
             onChange={v=>onFilterChange('category',v)}
             options={categoryOptions}
           />
-          {hasFilters && (
-            <button onClick={clearAll} style={{
-              height:34,padding:'0 14px',border:'1.5px solid #fca5a5',
-              borderRadius:20,background:'#fef2f2',color:'#dc2626',
-              fontSize:12,fontWeight:600,cursor:'pointer',display:'flex',alignItems:'center',gap:5,
-            }}>
-              <span>✕</span> Clear all
-            </button>
-          )}
-        </div>
+          {hasFilters && <ClearPill onClick={clearAll}/>}
+        </FilterRow>
       </div>
 
       {/* ── Table ── */}

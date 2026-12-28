@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { api } from '../api/client';
+import { FilterPill, FilterIcon } from '../components/Filters';
 
 interface AuditEntry {
   id: string;
@@ -193,19 +194,10 @@ export function Versions() {
           <div className="page-subtitle">{data ? `${data.total.toLocaleString()} changes recorded` : 'Loading…'}</div>
         </div>
         <div className="page-actions">
-          <select className="f-select" value={entityF} onChange={e => { setEntityF(e.target.value); setPage(1); }} style={{ width: 160 }}>
-            <option value="">All entities</option>
-            <option value="products">Products</option>
-            <option value="inventory_transactions">Stock Movements</option>
-            <option value="vendors">Suppliers</option>
-          </select>
-          <select className="f-select" value={actionF} onChange={e => { setActionF(e.target.value); setPage(1); }} style={{ width: 140 }}>
-            <option value="">All actions</option>
-            <option value="CREATE">Created</option>
-            <option value="UPDATE">Updated</option>
-            <option value="DELETE">Deleted</option>
-            <option value="RESTORE">Restored</option>
-          </select>
+          <FilterPill label="Entity" value={entityF} icon={FilterIcon.type} onChange={v => { setEntityF(v); setPage(1); }}
+            options={[['', 'All Entities'], ['products', 'Products'], ['inventory_transactions', 'Stock Movements'], ['vendors', 'Suppliers']]} />
+          <FilterPill label="Action" value={actionF} icon={FilterIcon.status} onChange={v => { setActionF(v); setPage(1); }}
+            options={[['', 'All Actions'], ['CREATE', 'Created'], ['UPDATE', 'Updated'], ['DELETE', 'Deleted'], ['RESTORE', 'Restored']]} />
           <button className="btn btn-secondary" onClick={load} style={{ fontSize: 12, height: 32, padding: '0 12px' }}>🔄 Refresh</button>
         </div>
       </div>

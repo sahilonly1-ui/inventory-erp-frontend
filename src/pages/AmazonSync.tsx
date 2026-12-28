@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
+import { FilterPill, FilterRow, SearchBox, TogglePill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 
 // Amazon (FBA) for the showroom's stock, admin only:
 //   Stock      what is listed on Amazon and what is not; tick products to send
@@ -139,16 +140,17 @@ function StockTab({ st, goSetup, goShip }: { st: Status; goSetup: () => void; go
   return (
     <>
       {!d.known && <Note>Your Amazon listings are not in the ERP yet, so everything shows as "Not on Amazon". <button style={{ ...btn(true), ...sm, marginLeft: 6 }} onClick={goSetup}>Add the listings report</button></Note>}
-      <div style={bar}>
-        {(Object.keys(SHOWS) as Show[]).map(k => <button key={k} aria-pressed={show === k} style={{ ...btn(show === k), ...sm }} onClick={() => setShow(k)}>{SHOWS[k]} ({count[k]})</button>)}
-      </div>
-      <div style={bar}>
-        <input aria-label="Search products" style={field} placeholder="Search name, EAN, SKU, ASIN" value={term} onChange={e => setTerm(e.target.value)} />
-        <select aria-label="Brand" style={field} value={brand} onChange={e => setBrand(e.target.value)}><option value="">All brands</option>{brandNames.map(b => <option key={b}>{b}</option>)}</select>
-        <label style={tick}><input type="checkbox" style={tickBox} checked={can} onChange={e => setCan(e.target.checked)} />Only brands I can sell</label>
+      <SearchBox value={term} onChange={setTerm} placeholder="Search name, EAN, SKU, ASIN…" />
+      <FilterRow style={{ marginBottom: 10 }}>
+        {(Object.keys(SHOWS) as Show[]).map(k => <TogglePill key={k} on={show === k} onClick={() => setShow(k)}>{SHOWS[k]} ({count[k]})</TogglePill>)}
+      </FilterRow>
+      <FilterRow style={{ marginBottom: 12 }}>
+        <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={[['', 'All Brands'], ...brandNames.map(b => [b, b] as FilterOption)]} />
+        <TogglePill on={can} onClick={() => setCan(v => !v)}>Only brands I can sell{can ? ' ✓' : ''}</TogglePill>
+        {(brand || can || term) && <ClearPill onClick={() => { setBrand(''); setCan(false); setTerm(''); }} />}
         {single > 0 && <button style={btn()} disabled={!!busy} onClick={() => { if (confirm(`Fix the Amazon listing of ${single} products that have only one matching page?`)) void act('all', () => post('/amazon/fix-all')); }}>{busy === 'all' ? 'Working…' : `Fix ${single} sure ${single === 1 ? 'match' : 'matches'}`}</button>}
         {d.listingsAt && <span style={hint}>Listings from {when(d.listingsAt)}</span>}
-      </div>
+      </FilterRow>
       {!rows.length ? <MEmpty icon="✓" title="Nothing here" hint="Change the search or the filter." /> : (
         <div style={{ ...tableBox, maxHeight: '64vh' }}>
           <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>

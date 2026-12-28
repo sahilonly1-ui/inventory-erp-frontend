@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useIsPhone } from '../mobile/ui';
 import { buildView, brandCounts, PriceSort } from './specsView';
+import { FilterPill, FilterRow, SortPill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 
 /*
  * Specifications — a customer-facing spec sheet of everything in stock, one
@@ -223,7 +224,6 @@ td.na{color:#888;font-style:italic}
     background: tone === 'brand' ? 'var(--fx-btn2, #2563eb)' : on ? '#f0fdf4' : '#fff',
     color: tone === 'brand' ? '#fff' : on ? '#166534' : '#334155',
   });
-  const pSel: React.CSSProperties = { width: '100%', height: 44, padding: '0 12px', border: '1.5px solid #c7d2fe', borderRadius: 11, fontWeight: 700, color: '#1e3a8a', background: '#eef2ff', minWidth: 0 };
   const act: React.CSSProperties = { minHeight: 30, height: 30, padding: '0 11px', borderRadius: 8, border: '1px solid #dbeafe', background: '#eff6ff', color: '#1d4ed8', fontSize: 12, fontWeight: 700, cursor: 'pointer' };
 
   const phoneCard = (r: Row) => {
@@ -359,19 +359,12 @@ td.na{color:#888;font-style:italic}
   if (isPhone) return (
     <div className="sp-phone">
       <div style={{ padding: '12px 12px 10px', background: '#fff', borderBottom: '1px solid #e5e7eb', display: 'grid', gap: 8 }}>
-        <select value={catId} onChange={e => setCatId(e.target.value)} aria-label="Category" style={pSel}>
-          {cats.map(c => <option key={c.id} value={c.id}>{c.name} ({c.count})</option>)}
-        </select>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 8 }}>
-          <select value={activeBrand} onChange={e => setBrand(e.target.value)} aria-label="Brand" style={pSel}>
-            <option value="">All brands ({sheet?.rows.length ?? 0})</option>
-            {brandChoices.map(([b, n]) => <option key={b} value={b}>{b} ({n})</option>)}
-          </select>
-          <select value={priceSort} onChange={e => setPriceSort(e.target.value as PriceSort)} aria-label="Price order" style={pSel}>
-            <option value="">Price: default</option>
-            <option value="asc">Price: low → high</option>
-          </select>
-        </div>
+        <FilterRow>
+          <FilterPill label="Category" value={catId} icon={FilterIcon.category} onChange={setCatId} required options={cats.map(c => [c.id, `${c.name} (${c.count})`] as FilterOption)} />
+          <FilterPill label="Brand" value={activeBrand} icon={FilterIcon.brand} onChange={setBrand} options={[['', `All Brands (${sheet?.rows.length ?? 0})`], ...brandChoices.map(([b, n]) => [b, `${b} (${n})`] as FilterOption)]} />
+          <SortPill value={priceSort} onChange={v => setPriceSort(v as PriceSort)} defaultValue="" options={[['', 'Price: Default'], ['asc', 'Price: Low to High']]} />
+          {(activeBrand || priceSort) && <ClearPill onClick={() => { setBrand(''); setPriceSort(''); }} />}
+        </FilterRow>
         <div style={{ display: 'grid', gridTemplateColumns: hasMarket ? '1.25fr 1fr 1fr' : '1fr 1fr', gap: 8 }}>
           {hasMarket && <button onClick={() => setShowMarket(v => !v)} style={chip(showMarket)}>{showMarket ? '👁 Market' : '🙈 Market'}</button>}
           <button onClick={() => load()} style={chip()}>⟳ Refresh</button>
@@ -418,20 +411,6 @@ td.na{color:#888;font-style:italic}
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <select value={catId} onChange={e => setCatId(e.target.value)} aria-label="Category"
-          style={{ width: 'auto', flex: '0 0 auto', height: 38, padding: '0 12px', border: '1.5px solid #c7d2fe', borderRadius: 10, fontSize: 14, fontWeight: 700, color: '#1e3a8a', background: '#eef2ff', minWidth: 200 }}>
-          {cats.map(c => <option key={c.id} value={c.id}>{c.name} ({c.count})</option>)}
-        </select>
-        <select value={activeBrand} onChange={e => setBrand(e.target.value)} aria-label="Brand"
-          style={{ width: 'auto', flex: '0 0 auto', height: 38, padding: '0 12px', border: '1.5px solid #c7d2fe', borderRadius: 10, fontSize: 14, fontWeight: 700, color: '#1e3a8a', background: '#eef2ff', minWidth: 160 }}>
-          <option value="">All Brands ({sheet?.rows.length ?? 0})</option>
-          {brandChoices.map(([b, n]) => <option key={b} value={b}>{b} ({n})</option>)}
-        </select>
-        <select value={priceSort} onChange={e => setPriceSort(e.target.value as PriceSort)} aria-label="Price order"
-          style={{ width: 'auto', flex: '0 0 auto', height: 38, padding: '0 12px', border: '1.5px solid #c7d2fe', borderRadius: 10, fontSize: 14, fontWeight: 700, color: '#1e3a8a', background: '#eef2ff', minWidth: 190 }}>
-          <option value="">Price: Default</option>
-          <option value="asc">Price: Low to High</option>
-        </select>
         {hasMarket && (
           <button onClick={() => setShowMarket(v => !v)} title="Lowest price on Amazon / Flipkart / Reliance / Croma / brand site (from Market Prices). Hide it before printing or showing a customer."
             style={{ height: 38, padding: '0 14px', border: `1px solid ${showMarket ? '#86efac' : '#e2e8f0'}`, borderRadius: 10, background: showMarket ? '#f0fdf4' : '#fff', color: showMarket ? '#166534' : '#64748b', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
@@ -442,6 +421,12 @@ td.na{color:#888;font-style:italic}
         <button onClick={handlePrint} disabled={!sheet?.rows.length}
           style={{ height: 38, padding: '0 16px', border: 'none', borderRadius: 10, background: '#2563eb', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Print A4</button>
         </div>
+        <div style={{ flex: '1 0 100%' }}><FilterRow>
+          <FilterPill label="Category" value={catId} icon={FilterIcon.category} onChange={setCatId} required options={cats.map(c => [c.id, `${c.name} (${c.count})`] as FilterOption)} />
+          <FilterPill label="Brand" value={activeBrand} icon={FilterIcon.brand} onChange={setBrand} options={[['', `All Brands (${sheet?.rows.length ?? 0})`], ...brandChoices.map(([b, n]) => [b, `${b} (${n})`] as FilterOption)]} />
+          <SortPill value={priceSort} onChange={v => setPriceSort(v as PriceSort)} defaultValue="" options={[['', 'Price: Default'], ['asc', 'Price: Low to High']]} />
+          {(activeBrand || priceSort) && <ClearPill onClick={() => { setBrand(''); setPriceSort(''); }} />}
+        </FilterRow></div>
       </div>
 
       {sheet && (unpriced > 0 || onlyUnpriced) && (

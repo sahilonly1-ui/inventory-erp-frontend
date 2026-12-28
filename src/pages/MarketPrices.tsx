@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { cacheGet, cacheSet } from '../lib/deviceCache';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
 import { ourPriceOf } from './ourPrice';
+import { FilterPill, FilterRow, SearchBox, TogglePill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 import { addsModelNumber } from '../lib/titleMatch';
 
 // ── Types (mirror /price-watch/items) ──────────────────────────────────────
@@ -224,7 +225,8 @@ export default function MarketPrices() {
   const cheapCount = useMemo(() => items.filter(i => i.active && (!cat || (i.category ?? 'Not stocked') === cat) && underpriced(i)).length, [items, cat]);
 
   // Dropdown options come from what is actually being watched.
-  const catOptions = useMemo(() => [...new Set(items.map(i => i.category ?? 'Not stocked'))].sort(), [items]);
+  // Categories follow the chosen brand, and brands the chosen category; what is picked stays listed.
+  const catOptions = useMemo(() => [...new Set(items.filter(i => !brand || (i.brand ?? '').toLowerCase() === brand.toLowerCase() || (i.category ?? 'Not stocked') === cat).map(i => i.category ?? 'Not stocked'))].sort(), [items, brand, cat]);
   // Brands follow the chosen category: with "Smartphone" picked, only phone brands are listed.
   const brandOptions = useMemo(() => {
     const m = new Map<string, string>();
@@ -349,33 +351,24 @@ export default function MarketPrices() {
       )}
 
       {/* Filters */}
-      <div style={isPhone ? { display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0,1fr))', gap: 8, marginBottom: 12 } : { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search product, brand, EAN…" style={{ ...mInput, flex: '1 1 240px', height: isPhone ? 44 : 40, gridColumn: '1 / -1' }} />
-        <select value={cat} onChange={e => setCat(e.target.value)} style={{ ...mInput, height: isPhone ? 44 : 40, flex: '0 1 190px', gridColumn: 'span 3' }}>
-          <option value="">All categories</option>
-          {catOptions.map(c => <option key={c} value={c}>{c}</option>)}
-        </select>
-        <select value={brand} onChange={e => setBrand(e.target.value)} style={{ ...mInput, height: isPhone ? 44 : 40, flex: '0 1 170px', gridColumn: 'span 3' }}>
-          <option value="">All brands</option>
-          {brandOptions.map(b => <option key={b} value={b}>{b}</option>)}
-        </select>
-        <button onClick={() => setOnWebsite(v => !v)} title="Only products on itecharena.com — compare the website's price with every store"
-          style={{ ...btn(), height: 40, background: onWebsite ? '#15803d' : '#fff', color: onWebsite ? '#fff' : '#15803d', borderColor: '#86efac', ...(isPhone ? { gridColumn: '1 / -1' } : {}) }}>
-          🛒 On itecharena.com{onWebsite ? ' ✓' : ''} ({items.filter(i => i.website).length})</button>
-        {([['all', 'All'], ['stock', 'In stock'], ['nostock', 'No stock'], ['starred', '★ Starred'], ['custom', 'Not stocked'], ['paused', 'Paused']] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setFilter(k)}
-            style={{ ...btn(), height: 40, background: filter === k ? M.color.ink : '#fff', color: filter === k ? '#fff' : M.color.ink, ...(isPhone ? { gridColumn: 'span 2', padding: '0 4px', fontSize: 12.5 } : {}) }}>{l}</button>
-        ))}
-        <button onClick={() => setFilter(f => (f === 'check' ? 'all' : 'check'))} title="Products where a store page may be another model (e.g. Tune Buds 2 for Tune Buds) — check and fix these links"
-          style={{ ...btn(), height: 40, background: filter === 'check' ? '#b45309' : '#fffbeb', color: filter === 'check' ? '#fff' : '#b45309', borderColor: '#fcd34d', ...(isPhone ? { gridColumn: '1 / -1' } : {}) }}>
-          ⚠ Check links ({checkCount})</button>
+      <div className="filter-bar">
+        <SearchBox value={q} onChange={setQ} placeholder="Search product, brand, EAN…" />
+        <FilterRow>
+          <FilterPill label="Category" value={cat} icon={FilterIcon.category} onChange={setCat} options={[['', 'All Categories'], ...catOptions.map(c => [c, c] as FilterOption)]} />
+          <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={[['', 'All Brands'], ...brandOptions.map(b => [b, b] as FilterOption)]} />
+          <FilterPill label="Show" value={filter === 'check' ? 'all' : filter} defaultValue="all" icon={FilterIcon.show} onChange={v => setFilter(v as typeof filter)}
+            options={[['all', 'All products'], ['stock', 'In stock'], ['nostock', 'No stock'], ['starred', '★ Starred'], ['custom', 'Not stocked'], ['paused', 'Paused']]} />
+          <TogglePill on={onWebsite} tone="green" onClick={() => setOnWebsite(v => !v)} title="Only products on itecharena.com — compare the website's price with every store">
+            🛒 On itecharena.com{onWebsite ? ' ✓' : ''} ({items.filter(i => i.website).length})</TogglePill>
+          <TogglePill on={filter === 'check'} tone="amber" onClick={() => setFilter(f => (f === 'check' ? 'all' : 'check'))} title="Products where a store page may be another model (e.g. Tune Buds 2 for Tune Buds) — check and fix these links">
+            ⚠ Check links ({checkCount})</TogglePill>
+          {(cat || brand || q || filter !== 'all' || onWebsite) && <ClearPill onClick={() => { setCat(''); setBrand(''); setQ(''); setFilter('all'); setOnWebsite(false); }} />}
+        </FilterRow>
       </div>
 
       {!loading && items.length > 0 && (
         <div style={{ fontSize: 12.5, color: M.color.muted, margin: '-4px 0 10px' }}>
           Showing {shown.length} of {items.length} products
-          {(cat || brand || q || filter !== 'all' || onWebsite) && <button onClick={() => { setCat(''); setBrand(''); setQ(''); setFilter('all'); setOnWebsite(false); }}
-            style={{ marginLeft: 8, background: 'none', border: 'none', color: M.color.brand, cursor: 'pointer', fontWeight: 600 }}>Clear filters</button>}
           {checkable.length > 0 && <> · “Refresh prices” refreshes these {checkable.length}</>}
         </div>
       )}
