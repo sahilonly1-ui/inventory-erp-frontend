@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { brandsOf, categoriesOf } from '../lib/brandCategory';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { M, MEmpty, MPill, useIsPhone } from '../mobile/ui';
@@ -15,13 +16,16 @@ type Tab = 'stock' | 'brands' | 'ship' | 'setup';
 type BrandStatus = 'ok' | 'approval' | 'blocked' | 'mixed' | 'unknown';
 type Tone = 'good' | 'warn' | 'bad' | 'brand' | 'muted';
 interface Address { name: string; companyName?: string; addressLine1: string; addressLine2?: string; city: string; stateOrProvinceCode?: string; postalCode: string; phoneNumber: string }
-interface Status { settings: { warehouses: string[]; address: Address | null }; environment: string; missingKeys: string[]; liveAllowed: boolean; connected: boolean; listings: number; listingsInfo: { at: string; listings: number } | null; listingsError: string | null; refreshing: boolean; checkingBrands: { done: number; total: number } | null; lastTest: { ok: boolean; message: string; at: string } | null }
-interface Listing { sku: string; asin: string | null; name: string; price: number | null; status: string | null; channel: string; fbaAvailable: number | null; fbaInbound: number | null }
-interface Product { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; brandStatus: BrandStatus; state: 'fixed' | 'listed' | 'check' | 'none'; listing: Listing | null; options: (Listing & { same: boolean; note: string | null })[] }
+interface Status { settings: { warehouses: string[]; address: Address | null }; environment: string; missingKeys: string[]; liveAllowed: boolean; listingAllowed: boolean; pagesInfo: { at: string; checked: number; failed: number; opened: string[] } | null; connected: boolean; listings: number; listingsInfo: { at: string; listings: number } | null; listingsError: string | null; refreshing: boolean; checkingBrands: { done: number; total: number } | null; lastTest: { ok: boolean; message: string; at: string } | null }
+interface Listing { sku: string; asin: string | null; name: string; price: number | null; status: string | null; channel: string; fbaAvailable: number | null; fbaInbound: number | null; fnsku: string | null; image: string | null }
+type Permit = 'ok' | 'approval' | 'blocked';
+/** The best Amazon page for a product, looked up once a day. */
+interface Best { asin: string | null; name: string | null; image: string | null; productType: string | null; foundBy: 'listing' | 'ean' | 'name' | null; position: number | null; verdict: 'same' | 'maybe' | null; note: string | null; permission: Permit | null; message: string | null; link: string | null; openedAt: string | null; checkedAt: string | null; price: number | null }
+interface Product { productId: string; model: string; brand: string; ean: string; category: string | null; stock: number; brandStatus: BrandStatus; state: 'fixed' | 'listed' | 'check' | 'none'; listing: Listing | null; options: (Listing & { same: boolean; note: string | null })[]; mrp: number | null; cost: number | null; ourPrice: number | null; page: Best | null }
 interface Stock { listingsAt: string | null; known: boolean; products: Product[] }
 interface Brand { brand: string; products: number; units: number; listed: number; status: BrandStatus; note: string | null; source: string | null; checkedAt: string | null; sampleEan: string | null }
-interface Page { asin: string; name: string; image: string | null; productType: string | null; position: number | null; barcode: boolean; verdict: 'same' | 'maybe' | 'no'; note: string | null; permission: { status: 'ok' | 'approval' | 'blocked'; message: string | null; link: string | null } | null }
-interface Found { product: { productId: string; model: string; ean: string; stock: number; mrp: number | null }; searched: string; suggested: string | null; results: Page[] }
+interface Page { asin: string; name: string; image: string | null; productType: string | null; position: number | null; barcode: boolean; verdict: 'same' | 'maybe' | 'no'; note: string | null; brand: string | null; memory: string | null; colour: string | null; permission: { status: Permit; message: string | null; link: string | null } | null }
+interface Found { product: { productId: string; model: string; ean: string; stock: number; mrp: number | null }; searched: string; by: 'ean' | 'name' | 'both'; eanFound: number; eanUsable: boolean; next: string | null; suggested: string | null; results: Page[] }
 interface Part { shipmentId: string; warehouse: string | null; city: string | null; confirmationId?: string | null; items: { sku: string; quantity: number }[] }
 interface Shipment { id: string; name: string; warehouse: string; items: { productId: string; sku: string; name: string; quantity: number }[]; step: string; problem: string | null; createdAt: string;
   state: { fee?: number; parts?: Part[]; transport?: Record<string, { id: string; mode: string; carrier: string | null }[]>; slots?: Record<string, { slotId: string; start: string; end: string }[]>; booked?: Record<string, { appointmentId: number | null; start: string; end: string }> } }
@@ -99,6 +103,26 @@ export default function AmazonSync() {
 const SHOWS = { all: 'All in stock', on: 'On Amazon', check: 'Please check', none: 'Not on Amazon' } as const;
 type Show = keyof typeof SHOWS;
 const showOf = (p: Product): Show => (p.state === 'fixed' || p.state === 'listed' ? 'on' : p.state);
+/** Amazon's answer for this very product when there is one, otherwise the answer for its brand. */
+const permitOf = (p: Product): BrandStatus => p.page?.permission ?? p.brandStatus;
+const canSell = (p: Product) => { const s = permitOf(p); return s === 'ok' || s === 'mixed'; };
+/** Not on Amazon yet, the right page is known and Amazon lets us sell there. */
+const readyToList = (p: Product) => p.state === 'none' && p.page?.verdict === 'same' && p.page.permission === 'ok' && !!p.page.asin;
+const justOpened = (p: Product) => p.page?.permission === 'ok' && !!p.page.openedAt && Date.now() - new Date(p.page.openedAt).getTime() < 7 * 86400_000;
+/** Products with exactly one matching page, and that page is not claimed by a second product. */
+function sureMatches(all: Product[]): { p: Product; l: Listing }[] {
+  const one = all.filter(p => p.state === 'listed').map(p => ({ p, same: p.options.filter(o => o.same) })).filter(x => new Set(x.same.map(o => o.asin ?? o.sku)).size === 1);
+  const n = new Map<string, number>(); for (const x of one) n.set(x.same[0].sku, (n.get(x.same[0].sku) ?? 0) + 1);
+  return one.filter(x => n.get(x.same[0].sku) === 1).map(x => ({ p: x.p, l: x.same[0] }));
+}
+const Photo = ({ src, size = 48 }: { src: string | null | undefined; size?: number }) => <span style={{ width: size, height: size, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff', borderRadius: 6 }}>{src && <img src={src} alt="" loading="lazy" style={{ maxWidth: size, maxHeight: size }} />}</span>;
+/** What identifies a listing on Amazon. */
+const Ids = ({ sku, asin, fnsku }: { sku?: string | null; asin: string | null; fnsku?: string | null }) => (
+  <span style={{ display: 'flex', gap: '2px 12px', flexWrap: 'wrap', fontSize: 12.5, color: M.color.ink }}>
+    <span>ASIN <b>{asin ?? '—'}</b></span>{fnsku !== undefined && <span>FNSKU <b>{fnsku ?? '—'}</b></span>}{sku && <span style={{ color: M.color.muted }}>SKU {sku}</span>}
+  </span>);
+
+const foundText = (b: Best) => (b.foundBy === 'ean' ? 'found by EAN' : b.position ? `result ${b.position} by name` : 'found by name');
 
 function StockTab({ st, goSetup, goShip }: { st: Status; goSetup: () => void; goShip: () => void }) {
   const [d, setD] = useState<Stock | null>(null);
@@ -107,7 +131,11 @@ function StockTab({ st, goSetup, goShip }: { st: Status; goSetup: () => void; go
   const [term, setTerm] = useState('');
   const [show, setShow] = useState<Show>('all');
   const [brand, setBrand] = useState('');
+  const [category, setCategory] = useState('');
   const [can, setCan] = useState(false);
+  const [only, setOnly] = useState<'' | 'ready' | 'opened'>('');
+  const [fixing, setFixing] = useState(false);
+  const [listing, setListing] = useState<Product[] | null>(null);
   const [qty, setQty] = useState<Record<string, string>>({});
   const [wh, setWh] = useState(st.settings.warehouses[0]);
   const [choose, setChoose] = useState<Product | null>(null);
@@ -117,12 +145,17 @@ function StockTab({ st, goSetup, goShip }: { st: Status; goSetup: () => void; go
   const act = async (k: string, fn: () => Promise<unknown>) => { setBusy(k); try { await fn(); await load(); } catch (e: any) { alert(e?.message || 'Failed'); } finally { setBusy(''); } };
 
   const all = d?.products ?? [];
-  const count = useMemo(() => { const c: Record<Show, number> = { all: all.length, on: 0, check: 0, none: 0 }; for (const p of all) c[showOf(p)]++; return c; }, [d]);
-  const brandNames = useMemo(() => [...new Set(all.map(p => p.brand))].sort((a, b) => a.localeCompare(b)), [d]);
-  const rows = all.filter(p => (show === 'all' || showOf(p) === show) && (!brand || p.brand === brand) && (!can || p.brandStatus === 'ok' || p.brandStatus === 'mixed') && (!term || matches(term, p.model, p.brand, p.ean, p.listing?.sku, p.listing?.asin)));
+  const pairs = useMemo(() => all.map(p => ({ brand: p.brand, categoryId: p.category })), [d]);
+  const brandNames = useMemo(() => { const ok = brandsOf(pairs, category ? [category] : []); return [...new Set(all.map(p => p.brand))].filter(ok).sort((a, b) => a.localeCompare(b)); }, [d, category]);
+  const categoryNames = useMemo(() => { const ok = categoriesOf(pairs, brand ? [brand] : []); return [...new Set(all.map(p => p.category).filter((c): c is string => !!c))].filter(ok).sort((a, b) => a.localeCompare(b)); }, [d, brand]);
+  // Every count follows the brand, category and search that are picked.
+  const picked = all.filter(p => (!brand || p.brand === brand) && (!category || p.category === category) && (!can || canSell(p)) && (!term || matches(term, p.model, p.brand, p.ean, p.listing?.sku, p.listing?.asin, p.listing?.fnsku, p.page?.asin)));
+  const count = useMemo(() => { const c: Record<Show, number> = { all: picked.length, on: 0, check: 0, none: 0 }; for (const p of picked) c[showOf(p)]++; return c; }, [d, brand, category, can, term]);
+  const ready = picked.filter(readyToList), opened = picked.filter(justOpened);
+  const rows = only === 'ready' ? ready : only === 'opened' ? opened : picked.filter(p => show === 'all' || showOf(p) === show);
   const ticked = all.filter(p => qty[p.productId] !== undefined);
   const units = ticked.reduce((n, p) => n + (Number(qty[p.productId]) || 0), 0);
-  const single = all.filter(p => p.state === 'listed' && new Set(p.options.filter(o => o.same).map(o => o.asin ?? o.sku)).size === 1).length;
+  const sure = useMemo(() => sureMatches(all), [d]);
 
   const send = () => act('send', async () => {
     const bad = ticked.find(p => !(Number.isInteger(Number(qty[p.productId])) && Number(qty[p.productId]) >= 1 && Number(qty[p.productId]) <= p.stock));
@@ -140,41 +173,54 @@ function StockTab({ st, goSetup, goShip }: { st: Status; goSetup: () => void; go
   return (
     <>
       {!d.known && <Note>Your Amazon listings are not in the ERP yet, so everything shows as "Not on Amazon". <button style={{ ...btn(true), ...sm, marginLeft: 6 }} onClick={goSetup}>Add the listings report</button></Note>}
-      <SearchBox value={term} onChange={setTerm} placeholder="Search name, EAN, SKU, ASIN…" />
+      <SearchBox value={term} onChange={setTerm} placeholder="Search name, EAN, SKU, ASIN, FNSKU…" />
       <FilterRow style={{ marginBottom: 10 }}>
-        {(Object.keys(SHOWS) as Show[]).map(k => <TogglePill key={k} on={show === k} onClick={() => setShow(k)}>{SHOWS[k]} ({count[k]})</TogglePill>)}
+        {(Object.keys(SHOWS) as Show[]).map(k => <TogglePill key={k} on={!only && show === k} onClick={() => { setShow(k); setOnly(''); }}>{SHOWS[k]} ({count[k]})</TogglePill>)}
+        {(ready.length > 0 || only === 'ready') && <TogglePill on={only === 'ready'} onClick={() => setOnly(only === 'ready' ? '' : 'ready')}>Ready to list ({ready.length})</TogglePill>}
+        {(opened.length > 0 || only === 'opened') && <TogglePill on={only === 'opened'} onClick={() => setOnly(only === 'opened' ? '' : 'opened')}>Newly opened by Amazon ({opened.length})</TogglePill>}
       </FilterRow>
       <FilterRow style={{ marginBottom: 12 }}>
         <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={[['', 'All Brands'], ...brandNames.map(b => [b, b] as FilterOption)]} />
-        <TogglePill on={can} onClick={() => setCan(v => !v)}>Only brands I can sell{can ? ' ✓' : ''}</TogglePill>
-        {(brand || can || term) && <ClearPill onClick={() => { setBrand(''); setCan(false); setTerm(''); }} />}
-        {single > 0 && <button style={btn()} disabled={!!busy} onClick={() => { if (confirm(`Fix the Amazon listing of ${single} products that have only one matching page?`)) void act('all', () => post('/amazon/fix-all')); }}>{busy === 'all' ? 'Working…' : `Fix ${single} sure ${single === 1 ? 'match' : 'matches'}`}</button>}
-        {d.listingsAt && <span style={hint}>Listings from {when(d.listingsAt)}</span>}
+        <FilterPill label="Category" value={category} icon={FilterIcon.category} onChange={setCategory} options={[['', 'All Categories'], ...categoryNames.map(c => [c, c] as FilterOption)]} />
+        <TogglePill on={can} onClick={() => setCan(v => !v)}>Only what I can sell{can ? ' ✓' : ''}</TogglePill>
+        {(brand || category || can || term || only) && <ClearPill onClick={() => { setBrand(''); setCategory(''); setCan(false); setTerm(''); setOnly(''); }} />}
+        {ready.length > 0 && <button style={btn(true)} disabled={!!busy} onClick={() => setListing(ready)}>Review {ready.length} new {ready.length === 1 ? 'listing' : 'listings'}</button>}
+        {sure.length > 0 && <button style={btn()} disabled={!!busy} onClick={() => setFixing(true)}>See and approve {sure.length} {sure.length === 1 ? 'match' : 'matches'}</button>}
+        {d.listingsAt && <span style={hint}>Listings from {when(d.listingsAt)}{st.checkingBrands ? `. Asking Amazon, ${st.checkingBrands.done} of ${st.checkingBrands.total}` : st.pagesInfo ? `. Permissions from ${when(st.pagesInfo.at)}, checked every day` : ''}</span>}
       </FilterRow>
       {!rows.length ? <MEmpty icon="✓" title="Nothing here" hint="Change the search or the filter." /> : (
         <div style={{ ...tableBox, maxHeight: '64vh' }}>
           <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr>{['Send', 'ERP product', 'ERP stock', 'Amazon listing', 'At Amazon', ''].map((h, i) => <th key={i} style={th}>{h}</th>)}</tr></thead>
             <tbody>{rows.slice(0, SHOW).map(p => {
-              const on = qty[p.productId] !== undefined; const l = p.listing; const ready = p.state === 'fixed' || p.state === 'listed';
+              const on = qty[p.productId] !== undefined; const l = p.listing; const b = p.page; const sendable = p.state === 'fixed' || p.state === 'listed';
               return (
                 <tr key={p.productId} style={on ? { background: '#eff6ff' } : undefined}>
-                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{ready ? <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <td style={{ ...td, whiteSpace: 'nowrap' }}>{sendable ? <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <input type="checkbox" aria-label={`Send ${p.model}`} style={tickBox} checked={on} onChange={() => setQty(o => { const n = { ...o }; if (on) delete n[p.productId]; else n[p.productId] = String(p.stock); return n; })} />
                     {on && <input type="number" min={1} max={p.stock} aria-label={`Quantity of ${p.model}`} style={{ ...field, minWidth: 64, width: 64, padding: '4px 6px' }} value={qty[p.productId]} onChange={e => setQty(o => ({ ...o, [p.productId]: e.target.value }))} />}
                   </div> : null}</td>
-                  <td style={td} data-label="ERP product"><b>{p.model}</b><div style={{ ...hint, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>{p.brand} · {p.ean} {p.brandStatus !== 'unknown' && <MPill tone={BRAND[p.brandStatus][1]}>{BRAND[p.brandStatus][0]}</MPill>}</div></td>
+                  <td style={td} data-label="ERP product"><b>{p.model}</b><div style={{ ...hint, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>{p.brand} · {p.ean} {permitOf(p) !== 'unknown' && <MPill tone={BRAND[permitOf(p)][1]}>{BRAND[permitOf(p)][0]}</MPill>}{justOpened(p) && <MPill tone="brand">Newly opened</MPill>}</div></td>
                   <td style={td} data-label="ERP stock" data-short="">{p.stock}</td>
                   <td style={td} data-label="Amazon listing">
-                    {l ? <>
+                    {l ? <div data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 10 }}>{l.image && <Photo src={l.image} />}<div style={{ minWidth: 0 }}>
                       <div>{l.asin ? <a href={amazonUrl(l.asin)} target="_blank" rel="noreferrer">{l.name}</a> : l.name}</div>
-                      <div style={{ ...hint, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>SKU {l.sku}{p.state === 'fixed' && <MPill tone="good">Fixed</MPill>}{l.status && l.status !== 'Active' && <MPill tone="warn">{l.status}</MPill>}{p.state === 'listed' && p.options.filter(o => o.same).length > 1 && <span>{p.options.filter(o => o.same).length} matching listings</span>}</div>
-                    </> : p.state === 'check' ? <span>{p.options.length} similar {p.options.length === 1 ? 'listing' : 'listings'}<div style={hint}>{p.options[0].note}</div></span> : <span style={hint}>Not on Amazon</span>}
+                      <div style={{ marginTop: 3 }}><Ids sku={l.sku} asin={l.asin} fnsku={l.fnsku} /></div>
+                      <div style={{ ...hint, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 }}>{p.state === 'fixed' && <MPill tone="good">Fixed</MPill>}{l.status && l.status !== 'Active' && <MPill tone="warn">{l.status}</MPill>}{p.state === 'listed' && p.options.filter(o => o.same).length > 1 && <span>{p.options.filter(o => o.same).length} matching listings</span>}</div>
+                    </div></div> : p.state === 'check' ? <span>{p.options.length} similar {p.options.length === 1 ? 'listing' : 'listings'}<div style={hint}>{p.options[0].note}</div></span>
+                      : b?.asin ? <div data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 10 }}><Photo src={b.image} /><div style={{ minWidth: 0 }}>
+                        <div style={hint}>Not listed. Best page, {foundText(b)}:</div>
+                        <div><a href={amazonUrl(b.asin)} target="_blank" rel="noreferrer">{b.name}</a></div>
+                        <div style={{ marginTop: 3 }}><Ids asin={b.asin} /></div>
+                        {b.verdict === 'maybe' && <div style={{ fontSize: 12, color: '#92400e' }}>Please check: {b.note}</div>}
+                        {b.link && b.permission !== 'ok' && <a style={{ fontSize: 12 }} href={b.link} target="_blank" rel="noreferrer">Ask Amazon for approval</a>}
+                      </div></div> : <span style={hint}>Not on Amazon{b ? ', no page found' : ''}</span>}
                   </td>
-                  <td style={td} data-label="At Amazon" data-short="">{l && l.fbaAvailable !== null ? <>{l.fbaAvailable} units{l.fbaInbound ? <div style={hint}>{l.fbaInbound} on the way</div> : null}</> : '—'}{l?.price != null && <div style={hint}>{rs(l.price)}</div>}</td>
+                  <td style={td} data-label="At Amazon" data-short="">{l && l.fbaAvailable !== null ? <>{l.fbaAvailable} units{l.fbaInbound ? <div style={hint}>{l.fbaInbound} on the way</div> : null}</> : '—'}{l?.price != null && <div style={hint}>{rs(l.price)}</div>}{!l && b?.price != null && <div style={hint}>Sells at {rs(b.price)}</div>}</td>
                   <td style={td}><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {p.state !== 'none' && <button style={{ ...btn(p.state === 'check'), ...sm }} disabled={!!busy} onClick={() => setChoose(p)}>{p.state === 'fixed' ? 'Change' : 'Choose listing'}</button>}
-                    {!ready && <button style={{ ...btn(p.state === 'none'), ...sm }} disabled={!!busy} onClick={() => setFind(p)}>Find on Amazon</button>}
+                    {readyToList(p) && <button style={{ ...btn(true), ...sm }} disabled={!!busy} onClick={() => setListing([p])}>List it</button>}
+                    {!sendable && <button style={{ ...btn(p.state === 'none' && !readyToList(p)), ...sm }} disabled={!!busy} onClick={() => setFind(p)}>Find on Amazon</button>}
                   </div></td>
                 </tr>);
             })}</tbody>
@@ -188,16 +234,18 @@ function StockTab({ st, goSetup, goShip }: { st: Status; goSetup: () => void; go
         <button style={btn()} onClick={() => setQty({})}>Clear</button>
       </div>}
       {choose && <ChooseDialog p={choose} onClose={() => setChoose(null)} act={act} onFind={() => { setFind(choose); setChoose(null); }} />}
+      {fixing && <FixDialog list={sure} onClose={() => setFixing(false)} onDone={() => { setFixing(false); void load(); }} />}
+      {listing && <ListDialog list={listing} st={st} onClose={changed => { setListing(null); if (changed) void load(); }} onFind={p => { setListing(null); setFind(p); }} />}
       {find && <FindDialog p={find} st={st} onClose={() => setFind(null)} onDone={() => { setFind(null); void load(); }} />}
     </>
   );
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [onClose]);
   return (
     <div data-sheet-open role="dialog" aria-modal="true" aria-label={title} onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 3000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-      <div onClick={e => e.stopPropagation()} style={{ ...card, margin: 0, width: 'min(760px, 100%)', maxHeight: '90vh', overflow: 'auto', boxSizing: 'border-box' }}>
+      <div onClick={e => e.stopPropagation()} style={{ ...card, margin: 0, width: `min(${wide ? 960 : 760}px, 100%)`, maxHeight: '90vh', overflow: 'auto', boxSizing: 'border-box' }}>
         <div data-keep-row style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginBottom: 10 }}><div style={{ fontWeight: 800, fontSize: 15, flex: 1, minWidth: 0 }}>{title}</div><button style={{ ...btn(), ...sm }} onClick={onClose}>Close</button></div>
         {children}
       </div>
@@ -210,12 +258,12 @@ function ChooseDialog({ p, onClose, act, onFind }: { p: Product; onClose: () => 
   return (
     <Dialog title={`Amazon listing for ${p.model}`} onClose={onClose}>
       <div style={{ ...hint, marginBottom: 8 }}>The listing you choose is used for every shipment of this product.</div>
-      {p.state === 'fixed' && p.listing && <><div style={{ fontSize: 13, marginBottom: 10 }}>Now: {p.listing.name}<div style={hint}>SKU {p.listing.sku} · {p.listing.asin}</div></div>
+      {p.state === 'fixed' && p.listing && <><div style={{ fontSize: 13, marginBottom: 10 }}>Now: {p.listing.name}<div style={{ marginTop: 3 }}><Ids sku={p.listing.sku} asin={p.listing.asin} fnsku={p.listing.fnsku} /></div></div>
         <button style={btn()} onClick={() => { onClose(); void act(p.productId, () => post(`/amazon/fix/${p.productId}`, undefined, 'DELETE')); }}>Remove, then choose again</button></>}
       {list.map(o => (
         <div key={o.sku} data-keep-row style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '10px 0', borderTop: `1px solid ${M.color.line}` }}>
           <div style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: 'anywhere' }}>{o.asin ? <a href={amazonUrl(o.asin)} target="_blank" rel="noreferrer">{o.name}</a> : o.name}
-            <div style={hint}>SKU {o.sku} · {o.asin} · {o.status ?? 'status not known'}{o.price != null && ` · ${rs(o.price)}`}</div>{o.note && <div style={{ fontSize: 12, color: '#92400e' }}>{o.note}</div>}</div>
+            <div style={hint}><Ids sku={o.sku} asin={o.asin} fnsku={o.fnsku} />{o.status ?? 'status not known'}{o.price != null && ` · ${rs(o.price)}`}</div>{o.note && <div style={{ fontSize: 12, color: '#92400e' }}>{o.note}</div>}</div>
           <button style={{ ...btn(true), ...sm }} onClick={() => { onClose(); void act(p.productId, () => post(`/amazon/fix/${p.productId}`, { sku: o.sku }, 'PUT')); }}>Use this</button>
         </div>))}
       {p.state !== 'fixed' && <div style={{ marginTop: 12 }}><button style={btn()} onClick={onFind}>None of these: find on Amazon</button></div>}
@@ -223,32 +271,163 @@ function ChooseDialog({ p, onClose, act, onFind }: { p: Product; onClose: () => 
   );
 }
 
-/** Amazon's search results for a product that is not listed yet, and adding our offer to one of them. */
+/** The matches the ERP is sure of, side by side, so that each one is seen before it is approved. */
+function FixDialog({ list, onClose, onDone }: { list: { p: Product; l: Listing }[]; onClose: () => void; onDone: () => void }) {
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [term, setTerm] = useState('');
+  const [brand, setBrand] = useState('');
+  const [busy, setBusy] = useState(false);
+  const rows = list.filter(({ p, l }) => (!brand || p.brand === brand) && (!term || matches(term, p.model, p.brand, p.ean, l.name, l.sku, l.asin, l.fnsku)));
+  const n = list.length - off.size;
+  const set = (ids: string[], on: boolean) => setOff(o => { const s = new Set(o); for (const id of ids) on ? s.delete(id) : s.add(id); return s; });
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ fixed: number; changed: number }>('/amazon/fix-all', { items: list.filter(x => !off.has(x.p.productId)).map(x => ({ productId: x.p.productId, sku: x.l.sku })) });
+      alert(`${r.fixed} approved.${r.changed ? ` ${r.changed} had changed in the meantime and were left out.` : ''}`); onDone();
+    } catch (e: any) { alert(e?.message || 'Failed'); setBusy(false); }
+  };
+  return (
+    <Dialog wide title="Are these the same product?" onClose={onClose}>
+      <div style={{ ...hint, marginBottom: 10 }}>Left is your ERP, right is your own listing on Amazon. Remove the tick where they are not the same, then approve. This only joins them inside the ERP, nothing changes on Amazon.</div>
+      <SearchBox value={term} onChange={setTerm} placeholder="Search name, EAN, SKU, ASIN, FNSKU…" />
+      <FilterRow style={{ marginBottom: 10 }}>
+        <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={[['', 'All Brands'], ...[...new Set(list.map(x => x.p.brand))].sort((a, b) => a.localeCompare(b)).map(b => [b, b] as FilterOption)]} />
+        <button style={{ ...btn(), ...sm }} onClick={() => set(rows.map(x => x.p.productId), true)}>Tick all shown</button>
+        <button style={{ ...btn(), ...sm }} onClick={() => set(rows.map(x => x.p.productId), false)}>Untick all shown</button>
+      </FilterRow>
+      {rows.map(({ p, l }) => { const on = !off.has(p.productId); return (
+        <div key={p.productId} data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 12, alignItems: 'flex-start', padding: '10px 4px', borderTop: `1px solid ${M.color.line}`, opacity: on ? 1 : 0.5 }}>
+          <input type="checkbox" aria-label={`Same product: ${p.model}`} style={{ ...tickBox, marginTop: 4 }} checked={on} onChange={() => set([p.productId], !on)} />
+          <div style={{ flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '6px 18px', fontSize: 13, overflowWrap: 'anywhere' }}>
+            <div><b>{p.model}</b><div style={hint}>{p.brand} · EAN {p.ean}</div><div style={hint}>Stock {p.stock}</div></div>
+            <div data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 10 }}><Photo src={l.image} /><div style={{ minWidth: 0 }}>{l.asin ? <a href={amazonUrl(l.asin)} target="_blank" rel="noreferrer">{l.name}</a> : l.name}<div style={{ marginTop: 3 }}><Ids sku={l.sku} asin={l.asin} fnsku={l.fnsku} /></div></div></div>
+          </div>
+        </div>); })}
+      {!rows.length && <div style={hint}>Nothing matches the search.</div>}
+      <div style={footer}><button style={btn(true)} disabled={busy || !n} onClick={save}>{busy ? 'Saving…' : `Approve ${n} ticked`}</button><span style={hint}>{off.size} left out</span></div>
+    </Dialog>
+  );
+}
+const footer: React.CSSProperties = { ...bar, margin: '14px 0 0', padding: '10px 0', position: 'sticky', bottom: -16, background: '#fff', borderTop: `1px solid ${M.color.line}`, zIndex: 2 };
+
+/** Price and battery for a new offer on one Amazon page, and the button that lists it. */
+function OfferForm({ p, page, st, onSent }: { p: Product; page: { asin: string; productType: string | null; price?: number | null }; st: Status; onSent: () => void }) {
+  const first = p.ourPrice ?? page.price ?? null;
+  const [price, setPrice] = useState(first ? String(p.mrp ? Math.min(first, p.mrp) : first) : '');
+  const [battery, setBattery] = useState('');
+  const [info, setInfo] = useState({ wh: '', grams: '', count: '', cells: '' });
+  const [fromPage, setFromPage] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Amazon's page often says what battery is in it already.
+  useEffect(() => {
+    let live = true;
+    api<{ battery: string | null; wh: number | null; grams: number | null; count: number | null; cells: number | null }>(`/amazon/battery/${page.asin}`).then(b => {
+      if (!live) return;
+      const s = (n: number | null) => (n ? String(n) : '');
+      setBattery(b.battery ?? ''); setInfo({ wh: s(b.wh), grams: s(b.grams), count: s(b.count), cells: s(b.cells) }); setFromPage(!!(b.battery || b.wh || b.grams || b.count || b.cells));
+    }).catch(() => { /* then it is filled in by hand */ });
+    return () => { live = false; };
+  }, [page.asin]);
+  const low = p.cost != null && p.cost > 0 && Number(price) > 0 && Number(price) < p.cost;
+  const done = Number(price) > 0 && !!battery && (battery === 'none' || Object.values(info).every(v => Number(v) > 0));
+  const go = async () => {
+    const send = st.listingAllowed;
+    if (send && !confirm(`List "${p.model}" on Amazon page ${page.asin} at ${rs(Number(price))}, shipped by Amazon (FBA)?${low ? `\n\nWarning: this is below your cost of ${rs(p.cost)}.` : ''}`)) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await post<{ sent: boolean; valid: boolean; sku: string; problems: string[] }>('/amazon/offer', { productId: p.productId, asin: page.asin, price: Number(price), productType: page.productType, send, belowCost: send && low, battery, batteryInfo: battery === 'none' ? null : { wh: Number(info.wh), grams: Number(info.grams), count: Number(info.count), cells: Number(info.cells) } });
+      if (r.sent) onSent();
+      else setMsg(r.valid ? { ok: true, text: 'Amazon accepts it. Listing is still locked, see Setup.' } : { ok: false, text: `Amazon would refuse it: ${r.problems.join(' · ')}` });
+    } catch (e: any) { setMsg({ ok: false, text: e?.message || 'Failed' }); } finally { setBusy(false); }
+  };
+  const edit = (f: () => void) => { f(); setMsg(null); };
+  return (
+    <>
+      <div style={{ ...bar, margin: 0 }}>
+        <label style={tick}>Selling price ₹<input type="number" min={1} aria-label="Selling price" style={{ ...field, minWidth: 110, width: 110 }} value={price} onChange={e => edit(() => setPrice(e.target.value))} /></label>
+        <select aria-label="Battery" style={{ ...field, minWidth: 190 }} value={battery} onChange={e => edit(() => setBattery(e.target.value))}>
+          <option value="">Does it have a battery?</option>
+          <option value="none">No battery</option>
+          <option value="inside">Lithium battery inside</option>
+          <option value="separate">Lithium battery in the box, separate</option>
+          <option value="bank">It is a power bank</option>
+        </select>
+        {battery && battery !== 'none' && ([['wh', 'Watt-hours'], ['grams', 'Battery weight (g)'], ['count', 'Batteries'], ['cells', 'Cells']] as const).map(([k, t]) =>
+          <label key={k} style={tick}>{t}<input type="number" min={0} step="any" aria-label={t} style={{ ...field, minWidth: 74, width: 74 }} value={info[k]} onChange={e => edit(() => setInfo({ ...info, [k]: e.target.value }))} /></label>)}
+        <button style={btn(true)} disabled={busy || !done} onClick={go}>{busy ? 'Asking Amazon…' : st.listingAllowed ? 'OK, list it' : 'Check with Amazon'}</button>
+      </div>
+      <div style={{ ...hint, marginTop: 6 }}>
+        {[p.mrp ? `MRP ${rs(p.mrp)}` : 'No MRP in Product Master', p.cost ? `Your cost ${rs(p.cost)}` : null, p.ourPrice ? `Our price ${rs(p.ourPrice)}` : null, page.price ? `On Amazon now ${rs(page.price)}` : null].filter(Boolean).join(' · ')}
+        {low && <b style={{ color: M.color.bad }}> · Below your cost</b>}
+        {battery && battery !== 'none' && <div>{fromPage ? "Battery filled from Amazon's page. Check it with the box." : 'Battery: see the label or the box.'} Only mAh given? Watt-hours = mAh × 3.7 ÷ 1000.</div>}
+      </div>
+      {msg && <div role={msg.ok ? undefined : 'alert'} style={{ marginTop: 8, fontSize: 13, color: msg.ok ? '#15803d' : M.color.bad }}>{msg.text}</div>}
+    </>
+  );
+}
+
+/** The best result for each product, one after another: OK lists it, Skip goes on. */
+function ListDialog({ list, st, onClose, onFind }: { list: Product[]; st: Status; onClose: (changed: boolean) => void; onFind: (p: Product) => void }) {
+  const [i, setI] = useState(0);
+  const [sent, setSent] = useState(0);
+  const p = list[i], b = p?.page;
+  const next = () => setI(i + 1);
+  if (!p || !b?.asin) return (
+    <Dialog title="All looked at" onClose={() => onClose(sent > 0)}>
+      <div style={{ fontSize: 14, marginBottom: 12 }}>{sent ? `${sent} sent to Amazon. A new listing can take some minutes to appear, and its FNSKU comes with the next reading.` : 'Nothing was listed.'}</div>
+      <button style={btn(true)} onClick={() => onClose(sent > 0)}>Done</button>
+    </Dialog>);
+  return (
+    <Dialog title={list.length > 1 ? `New listing ${i + 1} of ${list.length}` : 'New listing'} onClose={() => onClose(sent > 0)}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14, marginBottom: 14, fontSize: 13.5, overflowWrap: 'anywhere' }}>
+        <div><div style={hint}>Your product</div><b>{p.model}</b><div style={hint}>{p.brand} · EAN {p.ean}</div><div style={hint}>Stock {p.stock}</div></div>
+        <div><div style={hint}>Best page on Amazon, {foundText(b)}</div>
+          <div data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 12, marginTop: 4 }}><Photo src={b.image} size={96} /><div style={{ minWidth: 0 }}><a href={amazonUrl(b.asin)} target="_blank" rel="noreferrer">{b.name}</a><div style={{ marginTop: 4 }}><Ids asin={b.asin} /></div><div style={{ marginTop: 4 }}><MPill tone="good">Can sell</MPill></div></div></div></div>
+      </div>
+      <OfferForm key={p.productId} p={p} page={{ asin: b.asin, productType: b.productType, price: b.price }} st={st} onSent={() => { setSent(n => n + 1); next(); }} />
+      <div style={{ ...bar, margin: '16px 0 0' }}>
+        <button style={btn()} onClick={next}>{list.length > 1 ? 'Skip' : 'Not now'}</button>
+        <button style={btn()} onClick={() => onFind(p)}>See other results</button>
+        {sent > 0 && <span style={hint}>{sent} sent</span>}
+      </div>
+    </Dialog>
+  );
+}
+
+const MATCH: Record<Page['verdict'], [string, Tone]> = { same: ['Same product', 'good'], maybe: ['Please check', 'warn'], no: ['Different', 'muted'] };
+/** Amazon's search results for a product: its EAN first, its name when the EAN finds no page that fits. */
 function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClose: () => void; onDone: () => void }) {
   const [d, setD] = useState<Found | null>(null);
   const [err, setErr] = useState('');
   const [words, setWords] = useState('');
   const [busy, setBusy] = useState('');
   const [pick, setPick] = useState('');
-  const [price, setPrice] = useState('');
-  const [battery, setBattery] = useState('');
-  const [info, setInfo] = useState({ wh: '', grams: '', count: '', cells: '' });
-  const [fromPage, setFromPage] = useState(false);
-  const [check, setCheck] = useState<{ valid: boolean; sku: string; belowCost: boolean; problems: string[] } | null>(null);
-  const search = (q = '') => { setBusy('find'); setErr(''); setCheck(null); return api<Found>(`/amazon/find/${p.productId}${q ? `?q=${encodeURIComponent(q)}` : ''}`, {}, true, SLOW).then(r => { setD(r); setPick(r.suggested ?? ''); setWords(r.searched); }).catch(e => setErr(e?.message || 'Could not search')).finally(() => setBusy('')); };
+  const [match, setMatch] = useState('');
+  const [brand, setBrand] = useState('');
+  const [memory, setMemory] = useState('');
+  const [colour, setColour] = useState('');
+  const [inside, setInside] = useState('');
+  const [can, setCan] = useState(false);
+  const clear = () => { setMatch(''); setBrand(''); setMemory(''); setColour(''); setInside(''); setCan(false); };
+  const search = async (o: { q?: string; by?: 'ean' | 'name' } = {}) => {
+    setBusy('find'); setErr('');
+    try {
+      const u = new URLSearchParams(); if (o.q) u.set('q', o.q); if (o.by) u.set('by', o.by);
+      const r = await api<Found>(`/amazon/find/${p.productId}?${u}`, {}, true, SLOW);
+      setD(r); setPick(r.suggested ?? ''); setWords(r.searched); clear();
+    } catch (e: any) { setErr(e?.message || 'Could not search'); } finally { setBusy(''); }
+  };
+  const more = async () => {
+    if (!d?.next) return;
+    setBusy('more');
+    try {
+      const r = await api<Found>(`/amazon/find/${p.productId}?${new URLSearchParams({ q: d.searched, token: d.next })}`, {}, true, SLOW);
+      setD({ ...d, next: r.next, results: [...d.results, ...r.results.filter(n => !d.results.some(o => o.asin === n.asin))] });
+    } catch (e: any) { setErr(e?.message || 'Could not load more'); } finally { setBusy(''); }
+  };
   useEffect(() => { if (st.connected) void search(); }, []);
-  // Amazon's page often says what battery is in it already.
-  useEffect(() => {
-    setBattery(''); setInfo({ wh: '', grams: '', count: '', cells: '' }); setFromPage(false);
-    if (!pick) return;
-    let live = true;
-    api<{ battery: string | null; wh: number | null; grams: number | null; count: number | null; cells: number | null }>(`/amazon/battery/${pick}`).then(b => {
-      if (!live) return;
-      const s = (n: number | null) => (n ? String(n) : '');
-      setBattery(b.battery ?? ''); setInfo({ wh: s(b.wh), grams: s(b.grams), count: s(b.count), cells: s(b.cells) }); setFromPage(!!(b.battery || b.wh || b.grams || b.count || b.cells));
-    }).catch(() => { /* then it is filled in by hand */ });
-    return () => { live = false; };
-  }, [pick]);
   const plain = `${p.brand} ${p.model}`.replace(/[()]/g, ' ');
   if (!st.connected) return (
     <Dialog title={p.model} onClose={onClose}>
@@ -260,60 +439,70 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
       </div>
       <div style={hint}>After you list it there, upload a new listings report in Setup and it will show as listed here.</div>
     </Dialog>);
-  const chosen = d?.results.find(r => r.asin === pick);
-  const infoDone = battery === 'none' || Object.values(info).every(v => Number(v) > 0);
-  const offer = async (send: boolean) => {
-    if (send && !confirm(`List "${p.model}" on Amazon page ${pick} at ${rs(Number(price))}, shipped by Amazon (FBA)?${check?.belowCost ? '\n\nWarning: this price is below your cost.' : ''}`)) return;
-    setBusy(send ? 'send' : 'check'); setErr('');
+  // A page Amazon was not asked about yet is asked when it is clicked.
+  const choose = async (r: Page) => {
+    if (r.permission?.status === 'ok') { setPick(r.asin); return; }
+    if (r.permission) return;
+    setBusy(r.asin);
     try {
-      const r = await post<{ sent: boolean; valid: boolean; sku: string; belowCost: boolean; problems: string[] }>('/amazon/offer', { productId: p.productId, asin: pick, price: Number(price), productType: chosen?.productType, send, belowCost: send && !!check?.belowCost, battery, batteryInfo: battery === 'none' ? null : { wh: Number(info.wh), grams: Number(info.grams), count: Number(info.count), cells: Number(info.cells) } });
-      if (r.sent) { alert('Sent to Amazon. The new listing can take some minutes to appear.'); onDone(); } else setCheck(r);
-    } catch (e: any) { setErr(e?.message || 'Failed'); } finally { setBusy(''); }
+      const permission = await api<Page['permission']>(`/amazon/permission/${r.asin}`);
+      setD(o => o && { ...o, results: o.results.map(x => (x.asin === r.asin ? { ...x, permission } : x)) });
+      if (permission?.status === 'ok') setPick(r.asin);
+    } catch (e: any) { setErr(e?.message || 'Could not ask Amazon'); } finally { setBusy(''); }
   };
+  const all = d?.results ?? [];
+  const opts = (vals: (string | null)[], any: string): FilterOption[] => [['', any], ...[...new Set(vals.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(v => [v, v[0].toUpperCase() + v.slice(1)] as FilterOption)];
+  const rows = all.filter(r => (!match || r.verdict === match) && (!brand || r.brand === brand) && (!memory || r.memory === memory) && (!colour || r.colour === colour) && (!can || r.permission?.status === 'ok') && (!inside || matches(inside, r.name, r.asin, r.brand)));
+  const chosen = all.find(r => r.asin === pick);
+  const n = (v: Page['verdict']) => all.filter(r => r.verdict === v).length;
   return (
-    <Dialog title={p.model} onClose={onClose}>
-      <form style={bar} onSubmit={e => { e.preventDefault(); void search(words); }}>
+    <Dialog wide title={p.model} onClose={onClose}>
+      <div style={{ ...hint, marginBottom: 10 }}>{p.brand} · EAN {p.ean} · Stock {p.stock}</div>
+      <FilterRow style={{ marginBottom: 10 }}>
+        <TogglePill on={d?.by === 'ean' || d?.by === 'both'} onClick={() => { if (!busy) void search({ by: 'ean' }); }}>1. By EAN</TogglePill>
+        <TogglePill on={d?.by === 'name' || d?.by === 'both'} onClick={() => { if (!busy) void search({ by: 'name' }); }}>2. By name</TogglePill>
+        {d && <span style={hint}>{busy === 'find' ? 'Searching…' : d.by === 'ean' ? 'Found by EAN' : !d.eanUsable ? 'This EAN is not a real barcode, so the name was searched' : d.eanFound ? 'The EAN finds no page that fits, so the name was searched too' : 'Searched by name'}</span>}
+      </FilterRow>
+      <form style={bar} onSubmit={e => { e.preventDefault(); void search({ q: words }); }}>
         <input aria-label="Search words" style={{ ...field, flex: '1 1 240px', maxWidth: 'none' }} value={words} onChange={e => setWords(e.target.value)} />
-        <button style={btn()} disabled={!!busy}>{busy === 'find' ? 'Searching…' : 'Search'}</button>
+        <button style={btn()} disabled={!!busy}>{busy === 'find' ? 'Searching…' : 'Search Amazon'}</button>
       </form>
       {err && <Note tone="bad">{err}</Note>}
-      {d && !d.results.length && <div style={hint}>Amazon found nothing for these words.</div>}
-      {d?.results.map(r => {
-        const okay = r.permission?.status === 'ok';
+      {all.length > 0 && <>
+        <SearchBox value={inside} onChange={setInside} placeholder="Search in these results…" />
+        <FilterRow style={{ marginBottom: 10 }}>
+          <FilterPill label="Match" value={match} icon={FilterIcon.show} onChange={setMatch} options={[['', 'All results'], ...(['same', 'maybe', 'no'] as const).filter(v => n(v)).map(v => [v, `${MATCH[v][0]} (${n(v)})`] as FilterOption)]} />
+          <FilterPill label="Brand" value={brand} icon={FilterIcon.brand} onChange={setBrand} options={opts(all.map(r => r.brand), 'All Brands')} />
+          {all.some(r => r.memory) && <FilterPill label="Storage" value={memory} icon={FilterIcon.type} onChange={setMemory} options={opts(all.map(r => r.memory), 'All sizes')} />}
+          {all.some(r => r.colour) && <FilterPill label="Colour" value={colour} icon={FilterIcon.category} onChange={setColour} options={opts(all.map(r => r.colour), 'All colours')} />}
+          <TogglePill on={can} onClick={() => setCan(v => !v)}>Can sell</TogglePill>
+          {(match || brand || memory || colour || inside || can) && <ClearPill onClick={clear} />}
+        </FilterRow>
+      </>}
+      {d && !all.length && busy !== 'find' && <div style={hint}>Amazon found nothing. Try fewer words, or "By name".</div>}
+      {!d && !err && <div style={hint}>Asking Amazon…</div>}
+      {all.length > 0 && !rows.length && <div style={hint}>No result fits these filters.</div>}
+      {rows.map(r => {
+        const okay = r.permission?.status === 'ok', closed = !!r.permission && !okay;
         return (
-          <label key={r.asin} data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 12, alignItems: 'center', padding: '10px 8px', margin: 0, borderTop: `1px solid ${M.color.line}`, background: pick === r.asin ? '#eff6ff' : undefined, cursor: okay ? 'pointer' : 'default', fontWeight: 400 }}>
-            <input type="radio" name="page" style={tickBox} disabled={!okay} checked={pick === r.asin} onChange={() => { setPick(r.asin); setCheck(null); }} />
-            <span style={{ width: 52, height: 52, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{r.image && <img src={r.image} alt="" loading="lazy" style={{ maxWidth: 52, maxHeight: 52 }} />}</span>
+          <label key={r.asin} data-keep-row style={{ display: 'flex', flexDirection: 'row', gap: 12, alignItems: 'center', padding: '10px 8px', margin: 0, borderTop: `1px solid ${M.color.line}`, background: pick === r.asin ? '#eff6ff' : undefined, cursor: closed ? 'default' : 'pointer', fontWeight: 400 }}>
+            <input type="radio" name="page" style={tickBox} disabled={closed || !!busy} checked={pick === r.asin} onChange={() => void choose(r)} />
+            <Photo src={r.image} size={64} />
             <span style={{ flex: 1, minWidth: 0, fontSize: 13, overflowWrap: 'anywhere' }}>
               <a href={amazonUrl(r.asin)} target="_blank" rel="noreferrer">{r.name}</a>
+              <span style={{ display: 'block', marginTop: 3 }}><Ids asin={r.asin} /></span>
               <span style={{ ...hint, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 }}>
-                {r.position ? `Result ${r.position}` : 'Found by barcode'}{r.position && r.barcode ? ', same barcode' : ''}
-                {r.verdict === 'same' ? <MPill tone="good">Same product</MPill> : r.verdict === 'maybe' ? <MPill tone="warn">Please check</MPill> : <MPill tone="muted">Different</MPill>}
-                {r.permission && <MPill tone={BRAND[r.permission.status][1]}>{BRAND[r.permission.status][0]}</MPill>}
+                {r.barcode && <MPill tone="good">Same EAN</MPill>}<MPill tone={MATCH[r.verdict][1]}>{MATCH[r.verdict][0]}</MPill>
+                {busy === r.asin ? 'Asking Amazon…' : r.permission ? <MPill tone={BRAND[r.permission.status][1]}>{BRAND[r.permission.status][0]}</MPill> : null}
+                {r.position ? `Result ${r.position}` : ''}
               </span>
-              {r.note && <span style={{ display: 'block', fontSize: 12, color: '#92400e' }}>{r.note}</span>}
-              {r.permission?.link && <a style={{ fontSize: 12 }} href={r.permission.link} target="_blank" rel="noreferrer">Ask Amazon for approval</a>}
+              {r.note && <span style={{ display: 'block', fontSize: 12, color: r.verdict === 'maybe' ? '#92400e' : M.color.muted }}>{r.note}</span>}
+              {closed && r.permission?.link && <a style={{ fontSize: 12 }} href={r.permission.link} target="_blank" rel="noreferrer">Ask Amazon for approval</a>}
             </span>
           </label>);
       })}
-      {chosen && <div style={{ ...bar, margin: '14px 0 0', padding: '10px 0', position: 'sticky', bottom: 0, background: '#fff', borderTop: `1px solid ${M.color.line}` }}>
-        <label style={tick}>Selling price ₹<input type="number" min={1} aria-label="Selling price" style={{ ...field, minWidth: 110, width: 110 }} value={price} onChange={e => { setPrice(e.target.value); setCheck(null); }} /></label>
-        <select aria-label="Battery" style={{ ...field, minWidth: 190 }} value={battery} onChange={e => { setBattery(e.target.value); setCheck(null); }}>
-          <option value="">Does it have a battery?</option>
-          <option value="none">No battery</option>
-          <option value="inside">Lithium battery inside</option>
-          <option value="separate">Lithium battery in the box, separate</option>
-          <option value="bank">It is a power bank</option>
-        </select>
-        {battery && battery !== 'none' && ([['wh', 'Watt-hours'], ['grams', 'Battery weight (g)'], ['count', 'Batteries'], ['cells', 'Cells']] as const).map(([k, t]) =>
-          <label key={k} style={tick}>{t}<input type="number" min={0} step="any" aria-label={t} style={{ ...field, minWidth: 74, width: 74 }} value={info[k]} onChange={e => { setInfo({ ...info, [k]: e.target.value }); setCheck(null); }} /></label>)}
-        {battery && battery !== 'none' && <span style={{ ...hint, flexBasis: '100%' }}>{fromPage ? "Filled from Amazon's page. Check it with the box." : 'See the label or the box.'} Only mAh given? Watt-hours = mAh × 3.7 ÷ 1000.</span>}
-        {!check?.valid && <button style={btn(true)} disabled={!!busy || !battery || !infoDone || !(Number(price) > 0)} onClick={() => offer(false)}>{busy === 'check' ? 'Checking…' : 'Check with Amazon'}</button>}
-        {check?.valid && <button style={btn(true)} disabled={!!busy || !st.liveAllowed} onClick={() => offer(true)}>{busy === 'send' ? 'Listing…' : 'List it'}</button>}
-        {d?.product.mrp ? <span style={hint}>MRP {rs(d.product.mrp)}</span> : null}
-      </div>}
-      {check && (check.valid ? <div style={{ ...hint, marginTop: 8, color: '#15803d' }}>Amazon accepts it. SKU will be "{check.sku}".{!st.liveAllowed && ' Listing is still locked, see Setup.'}{check.belowCost && ' Note: the price is below your cost.'}</div>
-        : <div style={{ marginTop: 8, fontSize: 13, color: M.color.bad }}>Amazon would refuse it: {check.problems.join(' · ')}</div>)}
+      {d?.next && <button style={{ ...btn(), marginTop: 10 }} disabled={!!busy} onClick={more}>{busy === 'more' ? 'Loading…' : 'More results'}</button>}
+      {chosen && <div style={{ ...footer, display: 'block' }}><OfferForm key={chosen.asin} p={p} page={{ asin: chosen.asin, productType: chosen.productType, price: p.page?.asin === chosen.asin ? p.page.price : null }} st={st} onSent={() => { alert('Sent to Amazon. The new listing can take some minutes to appear.'); onDone(); }} /></div>}
     </Dialog>
   );
 }
@@ -335,7 +524,7 @@ function BrandsTab({ st, reload }: { st: Status; reload: () => void }) {
         <button style={btn(true)} disabled={!st.connected || !!st.checkingBrands} onClick={() => check([])}>{st.checkingBrands ? `Asking Amazon, ${st.checkingBrands.done} of ${st.checkingBrands.total}` : 'Check all brands with Amazon'}</button>
         <span style={hint}>{n('ok')} can be sold, {n('approval')} need approval, {n('blocked')} not allowed, {n('unknown')} not checked</span>
       </div>
-      <div style={{ ...hint, marginBottom: 12 }}>Amazon decides product by product, so an answer comes from a few products of the brand.{!st.connected && ' Until the API is connected, open a product in Seller Central and set the answer here.'}</div>
+      <div style={{ ...hint, marginBottom: 12 }}>Amazon decides product by product. Every product in stock is asked about once a day, by itself.{!st.connected && ' Until the API is connected, open a product in Seller Central and set the answer here.'}</div>
       <div style={tableBox}>
         <table className="m-cards" style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr>{['Brand', 'In stock', 'On Amazon', 'Can I sell it?', 'Details', ''].map((h, i) => <th key={i} style={th}>{h}</th>)}</tr></thead>
@@ -479,7 +668,8 @@ function SetupTab({ st, reload }: { st: Status; reload: () => Promise<unknown> }
   const steps: [boolean, string, string][] = [
     [!st.missingKeys.length, 'Amazon keys on the server', st.missingKeys.length ? `Missing on Render: ${st.missingKeys.join(', ')}` : 'All four keys are set'],
     [st.environment === 'production', 'Your real Amazon account', st.environment === 'production' ? 'Reading your amazon.in account' : 'Set AMAZON_ENV to production once Amazon approves the app'],
-    [st.liveAllowed, 'Listing and shipping from here', st.liveAllowed ? 'Allowed. You still confirm each one' : 'Locked. Set AMAZON_ALLOW_LIVE to yes when you are ready'],
+    [st.listingAllowed, 'New listings from here', st.listingAllowed ? 'Allowed. You still confirm each one' : 'Locked'],
+    [st.liveAllowed, 'Shipments from here', st.liveAllowed ? 'Allowed. You still confirm each one' : 'Locked until you say so'],
   ];
   const f = (k: keyof Address, label: string) => <label style={{ ...tick, flexDirection: 'column', alignItems: 'flex-start', gap: 3, flex: '1 1 200px' }}>{label}<input style={{ ...field, width: '100%', maxWidth: 'none' }} value={a[k] ?? ''} onChange={e => setA({ ...a, [k]: e.target.value })} /></label>;
   return (
