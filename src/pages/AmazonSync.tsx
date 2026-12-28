@@ -231,6 +231,7 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
   const [busy, setBusy] = useState('');
   const [pick, setPick] = useState('');
   const [price, setPrice] = useState('');
+  const [battery, setBattery] = useState('');
   const [check, setCheck] = useState<{ valid: boolean; sku: string; belowCost: boolean; problems: string[] } | null>(null);
   const search = (q = '') => { setBusy('find'); setErr(''); setCheck(null); return api<Found>(`/amazon/find/${p.productId}${q ? `?q=${encodeURIComponent(q)}` : ''}`, {}, true, SLOW).then(r => { setD(r); setPick(r.suggested ?? ''); setWords(r.searched); }).catch(e => setErr(e?.message || 'Could not search')).finally(() => setBusy('')); };
   useEffect(() => { if (st.connected) void search(); }, []);
@@ -250,7 +251,7 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
     if (send && !confirm(`List "${p.model}" on Amazon page ${pick} at ${rs(Number(price))}, shipped by Amazon (FBA)?${check?.belowCost ? '\n\nWarning: this price is below your cost.' : ''}`)) return;
     setBusy(send ? 'send' : 'check'); setErr('');
     try {
-      const r = await post<{ sent: boolean; valid: boolean; sku: string; belowCost: boolean; problems: string[] }>('/amazon/offer', { productId: p.productId, asin: pick, price: Number(price), productType: chosen?.productType, send, belowCost: send && !!check?.belowCost });
+      const r = await post<{ sent: boolean; valid: boolean; sku: string; belowCost: boolean; problems: string[] }>('/amazon/offer', { productId: p.productId, asin: pick, price: Number(price), productType: chosen?.productType, send, belowCost: send && !!check?.belowCost, battery });
       if (r.sent) { alert('Sent to Amazon. The new listing can take some minutes to appear.'); onDone(); } else setCheck(r);
     } catch (e: any) { setErr(e?.message || 'Failed'); } finally { setBusy(''); }
   };
@@ -280,9 +281,15 @@ function FindDialog({ p, st, onClose, onDone }: { p: Product; st: Status; onClos
             </span>
           </label>);
       })}
-      {chosen && <div style={{ ...bar, margin: '14px 0 0' }}>
+      {chosen && <div style={{ ...bar, margin: '14px 0 0', padding: '10px 0', position: 'sticky', bottom: 0, background: '#fff', borderTop: `1px solid ${M.color.line}` }}>
         <label style={tick}>Selling price ₹<input type="number" min={1} aria-label="Selling price" style={{ ...field, minWidth: 110, width: 110 }} value={price} onChange={e => { setPrice(e.target.value); setCheck(null); }} /></label>
-        {!check?.valid && <button style={btn(true)} disabled={!!busy || !(Number(price) > 0)} onClick={() => offer(false)}>{busy === 'check' ? 'Checking…' : 'Check with Amazon'}</button>}
+        <select aria-label="Battery" style={{ ...field, minWidth: 190 }} value={battery} onChange={e => { setBattery(e.target.value); setCheck(null); }}>
+          <option value="">Does it have a battery?</option>
+          <option value="none">No battery</option>
+          <option value="inside">Lithium battery inside</option>
+          <option value="separate">Lithium battery in the box, separate</option>
+        </select>
+        {!check?.valid && <button style={btn(true)} disabled={!!busy || !battery || !(Number(price) > 0)} onClick={() => offer(false)}>{busy === 'check' ? 'Checking…' : 'Check with Amazon'}</button>}
         {check?.valid && <button style={btn(true)} disabled={!!busy || !st.liveAllowed} onClick={() => offer(true)}>{busy === 'send' ? 'Listing…' : 'List it'}</button>}
         {d?.product.mrp ? <span style={hint}>MRP {rs(d.product.mrp)}</span> : null}
       </div>}
