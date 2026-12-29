@@ -25,7 +25,7 @@ interface StoreState { link: Link | null; latest: Snap | null; lastGood: Snap | 
 interface Item { id: string; productId: string | null; name: string; brand: string | null; variant: string | null; source: 'auto' | 'manual'; active: boolean; priority: boolean; lastRefreshedAt: string | null; ean: string | null; ourPrice: number | null; specPrice: number | null; category: string | null; stock: number; colours?: number; requested: boolean; stores: Record<StoreKey, StoreState>;
   /** What itecharena.com shows now (lowest price of the linked colours), null when not on the website. */
   website?: { price: number | null; maxPrice: number | null; compareAt: number | null; linked: number; inStock: boolean; active: boolean; websiteUrl: string | null; adminUrl: string | null } | null }
-interface Status { lastAgentRun: string | null; requested: number; instantRun?: boolean; localOnline?: boolean; localSeen?: string | null; notWatchedBrands?: { brand: string; products: number }[]; notWatchedCategories?: { category: string; products: number; examples: string[] }[] }
+interface Status { offersToOk?: number; lastAgentRun: string | null; requested: number; instantRun?: boolean; localOnline?: boolean; localSeen?: string | null; notWatchedBrands?: { brand: string; products: number }[]; notWatchedCategories?: { category: string; products: number; examples: string[] }[] }
 interface RunStatus { configured: boolean; error?: string; run?: { number: number; status: string; conclusion: string | null; startedAt: string; updatedAt: string; url: string } | null }
 interface Settings { autoSyncInStock: boolean; autoSyncCategories: string[]; autoSyncBrands: string[]; includeOutOfStock: boolean; recentDays?: number; options?: { brands: string[]; categories: string[] }; defaultIntervalMins: number; priorityIntervalMins: number; stores: StoreKey[]; batchSize: number }
 
@@ -298,7 +298,7 @@ export default function MarketPrices() {
           {running && <span style={isPhone ? { gridColumn: '1 / -1' } : undefined}><MPill tone="brand">⟳ Scraper running…</MPill></span>}
           <button style={btn()} disabled={!checkable.length} title="Check prices for the products currently shown"
             onClick={runCheck}>⟳ Refresh prices{checkable.length ? ` (${checkable.length})` : ''}</button>
-          <button style={btn()} title="Bank and card offers on Amazon, worked out on every Amazon price" onClick={() => setShowOffers(true)}>🏦 Amazon offers</button>
+          <button style={btn()} title="Bank and card offers on Amazon, worked out on every Amazon price" onClick={() => setShowOffers(true)}>🏦 Amazon offers{status?.offersToOk ? ` (${status.offersToOk} to OK)` : ''}</button>
           <button style={btn()} onClick={() => setShowSettings(true)}>⚙ Settings</button>
           <button style={btn(true)} onClick={() => setShowAdd(true)}>+ Add product</button>
         </div>
@@ -427,7 +427,7 @@ export default function MarketPrices() {
       )}
 
       <div style={{ fontSize: 11.5, color: M.color.faint, marginTop: 12, lineHeight: 1.6 }}>
-        Prices are read from the live store pages by the price scraper (Amazon: from Amazon’s own API, with the bank offers you add under “Amazon offers”), then sanity-checked before they are shown. Green price under each store = best <b>full-swipe bank-card discount</b> (wallet cashback like Amazon Pay ICICI only when no bank discount is shown). <b style={{ color: M.color.good }}>Green</b> = cheapest verified.
+        Prices are read from the live store pages by the price scraper (Amazon: from Amazon’s own API, with offers from the banks’ websites; they can exclude some products and cards), then sanity-checked before they are shown. Green price under each store = best <b>full-swipe bank-card discount</b> (wallet cashback like Amazon Pay ICICI only when no bank discount is shown). <b style={{ color: M.color.good }}>Green</b> = cheapest verified.
         <span style={{ color: M.color.warn }}> ⚠</span> = check it (possible wrong variant or unusual price). Effective price = price minus the best full-swipe (non-EMI) bank discount/cashback.
         Offers can depend on card type, EMI tenure and cart value — confirm on the store before quoting a customer.
       </div>
@@ -738,7 +738,7 @@ function StoreDetail({ itemId, itemName, store, st, act }: { itemId: string; ite
                 </div>
               ))}
             </div>
-          ) : <div style={{ color: M.color.faint, marginTop: 6 }}>{store.key === 'amazon' ? 'No bank offer added for this product.' : 'No bank offers shown on the page.'}</div>}
+          ) : <div style={{ color: M.color.faint, marginTop: 6 }}>{store.key === 'amazon' ? 'No bank offer for this product now.' : 'No bank offers shown on the page.'}</div>}
           {store.key === 'amazon' && <button onClick={() => setAddOffer(true)} style={{ background: 'none', border: 'none', padding: 0, marginTop: 6, color: M.color.brand, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>🏦 Add a bank offer</button>}
           {addOffer && <AmazonOffers item={{ id: itemId, name: itemName }} onClose={() => setAddOffer(false)} onChanged={() => act('/price-watch/amazon-offers')} />}
         </>

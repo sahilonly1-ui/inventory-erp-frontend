@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
 
-/** Bank offers on Amazon: pasted once with their last day, worked out by the ERP on every Amazon price until then. */
+/** Bank offers on Amazon, read from the banks' own websites 4 times a day (or added by hand), worked out by the ERP on every Amazon price until their last day. */
 interface BankOffer {
   id?: string; bank: string | null; cardType: string | null; offerType: string; mode: string | null; amount: number | null; percent: number | null;
   maxDiscount: number | null; minTxn: number | null; summary: string; itemId: string | null; itemName?: string | null; brands: string[]; categories: string[]; startsOn: string | null; endsOn: string;
+  tiers?: { min: number; off: number }[]; status?: 'on' | 'wait'; ask?: string | null; source?: string | null; sourceUrl?: string | null;
 }
+interface Run { at: string; sources: { name: string; ok: boolean; offers: number; error: string | null }[] }
 const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN');
 const niceDay = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 const btn = (primary = false): React.CSSProperties => ({ height: 36, padding: '0 14px', borderRadius: 9, border: `1px solid ${primary ? M.color.brand : M.color.line}`, background: primary ? M.color.brand : '#fff', color: primary ? '#fff' : M.color.ink, fontWeight: 600, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' });
@@ -16,9 +18,17 @@ const blank: BankOffer = { bank: '', cardType: 'Credit Card', offerType: 'instan
 function F({ label, children }: { label: string; children: React.ReactNode }) {
   return <label style={{ display: 'grid', gap: 3, fontSize: 11.5, color: M.color.muted, minWidth: 0 }}>{label}{children}</label>;
 }
+function Tick({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button role="checkbox" aria-checked={on} disabled={disabled} onClick={onClick} style={{ display: 'flex', gap: 9, alignItems: 'flex-start', background: 'none', border: 'none', padding: 0, margin: '0 0 14px', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, lineHeight: 1.45, color: M.color.ink }}>
+      <span aria-hidden style={{ flex: 'none', width: 18, height: 18, borderRadius: 5, border: `1.5px solid ${on ? M.color.brand : '#94a3b8'}`, background: on ? M.color.brand : '#fff', color: '#fff', fontSize: 12, lineHeight: '16px', textAlign: 'center', boxSizing: 'border-box' }}>{on ? '✓' : ''}</span>
+      <span>{children}</span>
+    </button>);
+}
 const words = (o: BankOffer) => [
-  o.offerType === 'no_cost_emi' ? 'No Cost EMI' : `${o.percent ? `${o.percent}%` : o.amount ? inr(o.amount) : '—'} ${o.offerType === 'cashback' ? 'cashback' : 'off'}`,
-  o.maxDiscount ? `up to ${inr(o.maxDiscount)}` : '', o.minTxn ? `min order ${inr(o.minTxn)}` : '', o.mode ?? ''].filter(Boolean).join(' · ');
+  o.offerType === 'no_cost_emi' ? 'No Cost EMI' : o.percent || o.amount ? `${o.percent ? `${o.percent}%` : inr(o.amount!)} ${o.offerType === 'cashback' ? 'cashback' : 'off'}` : '',
+  o.maxDiscount ? `up to ${inr(o.maxDiscount)}` : '', o.minTxn ? `min order ${inr(o.minTxn)}` : '', o.mode === 'EMI' ? 'EMI only' : o.mode ?? '',
+  o.tiers?.length ? `${o.percent || o.amount ? 'extra ' : ''}${o.tiers.map(t => `${inr(t.off)} from ${inr(t.min)}`).join(', ')}` : ''].filter(Boolean).join(' · ');
 const where = (o: BankOffer) => o.itemId ? (o.itemName ?? 'One product') : [o.brands.length ? o.brands.join(', ') : 'All brands', o.categories.length ? o.categories.join(', ') : 'all categories'].join(' · ');
 
 /** item = opened from one product: new offers are for that product alone. */
@@ -35,8 +45,24 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
   const [editId, setEditId] = useState<string | null>(null);
   const [onlyThis, setOnlyThis] = useState(!!item);
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  const [lastRun, setLastRun] = useState<Run | null>(null);
+  const [trust, setTrust] = useState(false);
+  const [byHand, setByHand] = useState(!!item);
+  const [checking, setChecking] = useState(false);
 
-  const load = () => api<{ today: string; offers: BankOffer[] }>('/price-watch/amazon-offers').then(d => { setAll(d.offers); setToday(d.today); }).catch(e => { setAll([]); setMsg(e?.message || 'Could not load the offers'); });
+  const load = () => api<{ today: string; offers: BankOffer[]; run: Run | null; trust: boolean }>('/price-watch/amazon-offers').then(d => { setAll(d.offers); setToday(d.today); setLastRun(d.run); setTrust(d.trust); return d; }).catch(e => { setAll(a => a ?? []); setMsg(e?.message || 'Could not load the offers'); return null; });
+  // A check started from here takes 2–4 minutes on GitHub: look for its result meanwhile.
+  useEffect(() => {
+    if (!checking) return;
+    const before = lastRun?.at ?? '', began = Date.now();
+    const t = setInterval(async () => {
+      const d = await load();
+      if (d?.run && d.run.at !== before) { setChecking(false); onChanged(); }
+      else if (Date.now() - began > 8 * 60_000) { setChecking(false); setMsg('The check did not finish. The next automatic one will try again.'); }
+    }, 15_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checking]);
   useEffect(() => {
     void load();
     api<{ options?: { brands: string[]; categories: string[] } }>('/price-watch/settings').then(s => s.options && setOpts(s.options)).catch(() => undefined);
@@ -48,7 +74,7 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
     setEditId(null); setDraft(got.map(o => ({ ...blank, ...o })));
   });
   const change = (i: number, p: Partial<BankOffer>) => setDraft(d => d.map((o, k) => (k === i ? { ...o, ...p, summary: '' } : o)));
-  const reset = () => { setDraft([]); setText(''); setEditId(null); setBrands([]); setCats([]); setFrom(''); setTill(''); };
+  const reset = () => { setByHand(!!item); setDraft([]); setText(''); setEditId(null); setBrands([]); setCats([]); setFrom(''); setTill(''); };
   const save = () => run(async () => {
     const scope = onlyThis && item ? { itemId: item.id, brands: [], categories: [] } : { itemId: editId ? draft[0].itemId : null, brands, categories: cats };
     let left = draft;
@@ -58,15 +84,24 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
     }
     reset(); await load(); onChanged();
   });
+  const answer = (list: BankOffer[], use: boolean) => run(async () => { for (const o of list) await api(`/price-watch/amazon-offers/${o.id}/answer`, { method: 'POST', body: JSON.stringify({ use }) }); await load(); onChanged(); });
+  const setTrusted = (on: boolean) => run(async () => { await api('/price-watch/amazon-offers/trust', { method: 'POST', body: JSON.stringify({ on }) }); await load(); onChanged(); });
+  const checkBanks = () => run(async () => {
+    const d = await api<{ started: boolean }>('/price-watch/amazon-offers/check', { method: 'POST', body: '{}' });
+    if (d.started) setChecking(true); else setMsg('Could not start the check now. It runs by itself 4 times a day.');
+  });
   const edit = (o: BankOffer) => {
+    setByHand(true);
     setEditId(o.id!); setDraft([{ ...o }]); setBrands(o.brands); setCats(o.categories); setFrom(o.startsOn ?? ''); setTill(o.endsOn < today ? '' : o.endsOn); setMsg('');
     setOnlyThis(!!item && o.itemId === item.id);
   };
-  const del = (o: BankOffer) => { if (confirm(`Delete this offer?\n\n${o.bank} · ${words(o)}`)) void run(async () => { await api(`/price-watch/amazon-offers/${o.id}`, { method: 'DELETE' }); await load(); onChanged(); }); };
+  const del = (o: BankOffer) => { if (confirm(`Delete this offer?${o.source ? ' It will not be added again.' : ''}\n\n${o.bank} · ${words(o)}`)) void run(async () => { await api(`/price-watch/amazon-offers/${o.id}`, { method: 'DELETE' }); await load(); onChanged(); }); };
   const chips = (list: string[], on: string[], set: (v: string[]) => void) => (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 112, overflow: 'auto' }}>
       {[...new Set([...on, ...list])].sort((a, b) => a.localeCompare(b)).map(v => { const y = on.includes(v); return <button key={v} style={{ ...btn(y), height: 28, padding: '0 10px', fontSize: 12 }} onClick={() => set(y ? on.filter(a => a !== v) : [...on, v])}>{y ? '✓ ' : ''}{v}</button>; })}
     </div>);
+  const wait = (all ?? []).filter(o => o.status === 'wait'), used = (all ?? []).filter(o => o.status !== 'wait');
+  const title = (o: BankOffer) => [o.bank, o.cardType].filter(Boolean).join(' · ');
   const state = (o: BankOffer) => o.endsOn < today ? <MPill tone="muted">Ended {niceDay(o.endsOn)}</MPill> : o.startsOn && o.startsOn > today ? <MPill tone="warn">From {niceDay(o.startsOn)}</MPill> : <MPill tone="good">Till {niceDay(o.endsOn)}</MPill>;
 
   return (
@@ -76,11 +111,46 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
           <b style={{ fontSize: 17, color: M.color.ink }}>Amazon bank offers</b>
           <button aria-label="Close" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: M.color.muted }}>×</button>
         </div>
-        <div style={{ fontSize: 12.5, color: M.color.muted, margin: '2px 0 12px', lineHeight: 1.5 }}>
-          Paste an offer once with its last day. The price after the offer is then shown on every matching Amazon price, and the offer goes away by itself when it ends.
+        <div style={{ fontSize: 12.5, color: M.color.muted, margin: '2px 0 10px', lineHeight: 1.5 }}>
+          Read from the banks’ own websites 4 times a day. The price after the offer is shown on every matching Amazon price until the offer’s last day.
         </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+          <button style={{ ...btn(true), opacity: checking || busy ? 0.6 : 1 }} disabled={checking || busy} onClick={checkBanks}>{checking ? '⟳ Checking banks… (2–4 min)' : '⟳ Check banks now'}</button>
+          {!byHand && <button style={btn()} onClick={() => setByHand(true)}>+ Add by hand</button>}
+          <span style={{ fontSize: 12, color: M.color.muted }}>{lastRun ? <>Last checked <b>{new Date(lastRun.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></> : 'Not checked yet'}</span>
+        </div>
+        {lastRun && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          {lastRun.sources.map(x => <span key={x.name} title={x.error ?? undefined}><MPill tone={!x.ok ? 'bad' : x.offers ? 'good' : 'muted'}>{x.ok ? (x.offers ? '✓' : '–') : '✕'} {x.name}{x.ok ? ` ${x.offers}` : ' not read'}</MPill></span>)}
+        </div>}
 
-        {!draft.length && <>
+        {!!wait.length && !draft.length && (
+          <div style={{ border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 12, padding: isPhone ? 10 : 12, marginBottom: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+              <b style={{ fontSize: 13.5, color: M.color.ink }}>Waiting for your OK ({wait.length})</b>
+              {wait.length > 1 && <button style={{ ...btn(), height: 30, fontSize: 12 }} disabled={busy} onClick={() => { if (confirm(`Use all ${wait.length} offers?`)) void answer(wait, true); }}>✓ Use all {wait.length}</button>}
+            </div>
+            <div style={{ fontSize: 12, color: M.color.muted, marginBottom: 8 }}>You are asked once: the same offer next month is used without asking.</div>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {wait.map(o => (
+                <div key={o.id} style={{ background: '#fff', border: `1px solid ${M.color.line}`, borderRadius: 10, padding: 10, display: 'flex', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink }}>{title(o)}</div>
+                    <div style={{ fontSize: 12.5, color: M.color.good, fontWeight: 600 }}>{words(o)}</div>
+                    <div style={{ fontSize: 11.5, color: M.color.warn }}>{(o.ask ?? '').replace(/^./, c => c.toUpperCase())}{o.sourceUrl && <> · <a href={o.sourceUrl} target="_blank" rel="noreferrer" style={{ color: M.color.brand, fontWeight: 600 }}>Open page ↗</a></>}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button style={{ ...btn(true), height: 32, padding: '0 12px', fontSize: 12 }} disabled={busy} onClick={() => answer([o], true)}>✓ Use</button>
+                    <button style={{ ...btn(), height: 32, padding: '0 10px', fontSize: 12 }} disabled={busy} onClick={() => edit(o)}>Change</button>
+                    <button style={{ ...btn(), height: 32, padding: '0 10px', fontSize: 12, color: M.color.bad }} disabled={busy} onClick={() => answer([o], false)}>✕ No</button>
+                  </div>
+                </div>))}
+            </div>
+          </div>)}
+        <Tick on={trust} disabled={busy} onClick={() => setTrusted(!trust)}>
+          Use offers from SaveMoneyIndia without asking me <span style={{ color: M.color.muted, fontWeight: 400 }}>(a deals website; it covers HDFC and other banks whose own sites cannot be read)</span>
+        </Tick>
+
+        {byHand && !draft.length && <>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={4} placeholder={'Paste the offer text from Amazon, for example:\n10% instant discount up to ₹1,250 on SBI Credit Card. Minimum purchase value ₹5,000'}
             style={{ ...mInput, width: '100%', boxSizing: 'border-box', height: 'auto', minHeight: 88, padding: 10, fontSize: 13, resize: 'vertical' }} />
           <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
@@ -115,7 +185,7 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
               <F label="First day (optional)"><input type="date" style={field} value={from} onChange={e => setFrom(e.target.value)} /></F>
               <F label="Last day"><input type="date" style={field} min={today} value={till} onChange={e => setTill(e.target.value)} /></F>
             </div>
-            {item && <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, color: M.color.ink }}><input type="checkbox" checked={onlyThis} onChange={e => setOnlyThis(e.target.checked)} />Only for {item.name}</label>}
+            {item && <Tick on={onlyThis} onClick={() => setOnlyThis(v => !v)}>Only for {item.name}</Tick>}
             {!(onlyThis && item) && !(editId && draft[0].itemId) && <>
               <div><div style={{ fontSize: 12.5, marginBottom: 5 }}><b>Brands</b> <span style={{ color: M.color.faint }}>(none picked = all)</span></div>{chips(opts.brands, brands, setBrands)}</div>
               <div><div style={{ fontSize: 12.5, marginBottom: 5 }}><b>Categories</b> <span style={{ color: M.color.faint }}>(none picked = all)</span></div>{chips(opts.categories, cats, setCats)}</div>
@@ -128,16 +198,16 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
         )}
         {msg && <div role="alert" style={{ marginTop: 10, padding: '8px 12px', borderRadius: 9, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 12.5 }}>{msg}</div>}
 
-        <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink, margin: '18px 0 8px' }}>Saved offers</div>
-        {!all ? <MEmpty icon="⏳" title="Loading…" /> : !all.length ? <div style={{ fontSize: 13, color: M.color.muted }}>None yet. Amazon prices show without a bank offer until you add one.</div> : (
+        <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink, margin: '18px 0 8px' }}>In use ({used.filter(o => o.endsOn >= today).length})</div>
+        {!all ? <MEmpty icon="⏳" title="Loading…" /> : !used.length ? <div style={{ fontSize: 13, color: M.color.muted }}>None now. Amazon prices show without a bank offer.</div> : (
           <div style={{ display: 'grid', gap: 8 }}>
-            {all.map(o => (
+            {used.map(o => (
               <MCard key={o.id} style={{ padding: 11, opacity: o.endsOn < today ? 0.7 : 1 }}>
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center' }}>
                   <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink }}>{o.bank}{o.cardType ? ` · ${o.cardType}` : ''}</div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink }}>{title(o)}</div>
                     <div style={{ fontSize: 12.5, color: M.color.good, fontWeight: 600 }}>{words(o)}</div>
-                    <div style={{ fontSize: 11.5, color: M.color.muted }}>{where(o)}</div>
+                    <div style={{ fontSize: 11.5, color: M.color.muted }}>{where(o)} · {o.source ? <>from {o.sourceUrl ? <a href={o.sourceUrl} target="_blank" rel="noreferrer" style={{ color: M.color.brand, fontWeight: 600 }}>{o.source} ↗</a> : o.source}</> : 'added by hand'}</div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     {state(o)}
