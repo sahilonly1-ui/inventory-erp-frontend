@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { cacheGet, cacheSet } from '../lib/deviceCache';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
 import { ourPriceOf } from './ourPrice';
+import AmazonOffers from './AmazonOffers';
 import { FilterPill, FilterRow, SearchBox, TogglePill, ClearPill, FilterIcon, type FilterOption } from '../components/Filters';
 import { addsModelNumber } from '../lib/titleMatch';
 
@@ -142,6 +143,7 @@ export default function MarketPrices() {
     setTimeout(() => document.getElementById(`mp-${id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300);
   }, [items, params, setParams]);
   const [showAdd, setShowAdd] = useState(false);
+  const [showOffers, setShowOffers] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [run, setRun] = useState<RunStatus | null>(() => memo?.run ?? null);
   const running = !!run?.run && run.run.status !== 'completed';
@@ -296,6 +298,7 @@ export default function MarketPrices() {
           {running && <span style={isPhone ? { gridColumn: '1 / -1' } : undefined}><MPill tone="brand">⟳ Scraper running…</MPill></span>}
           <button style={btn()} disabled={!checkable.length} title="Check prices for the products currently shown"
             onClick={runCheck}>⟳ Refresh prices{checkable.length ? ` (${checkable.length})` : ''}</button>
+          <button style={btn()} title="Bank and card offers on Amazon, worked out on every Amazon price" onClick={() => setShowOffers(true)}>🏦 Amazon offers</button>
           <button style={btn()} onClick={() => setShowSettings(true)}>⚙ Settings</button>
           <button style={btn(true)} onClick={() => setShowAdd(true)}>+ Add product</button>
         </div>
@@ -304,7 +307,7 @@ export default function MarketPrices() {
       {status && (
         <div style={{ fontSize: 12.5, color: M.color.muted, marginBottom: 12 }}>
           {status.lastAgentRun
-            ? <>Last price update: <b>{ago(status.lastAgentRun)}</b> ({fmtStamp(status.lastAgentRun)}) · automatic 5× a day</>
+            ? <>Last price update: <b>{ago(status.lastAgentRun)}</b> ({fmtStamp(status.lastAgentRun)}) · automatic 5× a day, Amazon 6×</>
             : <>No prices collected yet — the scraper runs automatically 5× a day, or press “Refresh prices”.</>}
           {run?.run && <> · Scraper run #{run.run.number}: <b style={{ color: running ? M.color.brand : run.run.conclusion === 'success' ? M.color.good : M.color.bad }}>
             {running ? `running (started ${ago(run.run.startedAt)})` : run.run.conclusion === 'success' ? `finished ${ago(run.run.updatedAt)}` : `${run.run.conclusion || run.run.status} ${ago(run.run.updatedAt)}`}</b>
@@ -424,12 +427,13 @@ export default function MarketPrices() {
       )}
 
       <div style={{ fontSize: 11.5, color: M.color.faint, marginTop: 12, lineHeight: 1.6 }}>
-        Prices are read from the live store pages by the price scraper, then sanity-checked before they are shown. Green price under each store = best <b>full-swipe bank-card discount</b> (wallet cashback like Amazon Pay ICICI only when no bank discount is shown). <b style={{ color: M.color.good }}>Green</b> = cheapest verified.
+        Prices are read from the live store pages by the price scraper (Amazon: from Amazon’s own API, with the bank offers you add under “Amazon offers”), then sanity-checked before they are shown. Green price under each store = best <b>full-swipe bank-card discount</b> (wallet cashback like Amazon Pay ICICI only when no bank discount is shown). <b style={{ color: M.color.good }}>Green</b> = cheapest verified.
         <span style={{ color: M.color.warn }}> ⚠</span> = check it (possible wrong variant or unusual price). Effective price = price minus the best full-swipe (non-EMI) bank discount/cashback.
         Offers can depend on card type, EMI tenure and cart value — confirm on the store before quoting a customer.
       </div>
 
       {showAdd && <AddDialog onClose={() => setShowAdd(false)} onAdded={() => { setShowAdd(false); load(true); }} />}
+      {showOffers && <AmazonOffers onClose={() => setShowOffers(false)} onChanged={() => load(true)} />}
       {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} onSaved={() => { setShowSettings(false); load(true); }} />}
     </div>
   );
@@ -683,14 +687,15 @@ function Detail({ it, act }: { it: Item; act: Act }) {
         <span style={{ fontSize: 11.5, color: M.color.faint }}>Updated {ago(it.lastRefreshedAt)}</span>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: isPhone ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10 }}>
-        {STORES.map(s => <StoreDetail key={s.key} itemId={it.id} store={s} st={it.stores[s.key]} act={act} />)}
+        {STORES.map(s => <StoreDetail key={s.key} itemId={it.id} itemName={it.name} store={s} st={it.stores[s.key]} act={act} />)}
       </div>
     </div>
   );
 }
 
-function StoreDetail({ itemId, store, st, act }: { itemId: string; store: typeof STORES[number]; st: StoreState; act: Act }) {
+function StoreDetail({ itemId, itemName, store, st, act }: { itemId: string; itemName: string; store: typeof STORES[number]; st: StoreState; act: Act }) {
   const [editing, setEditing] = useState(false);
+  const [addOffer, setAddOffer] = useState(false);
   const [url, setUrl] = useState(st.link?.url ?? '');
   const v = view(st);
   const snap = v.kind === 'price' ? v.snap : v.kind === 'failed' ? v.snap : null;
@@ -733,7 +738,9 @@ function StoreDetail({ itemId, store, st, act }: { itemId: string; store: typeof
                 </div>
               ))}
             </div>
-          ) : <div style={{ color: M.color.faint, marginTop: 6 }}>No bank offers shown on the page.</div>}
+          ) : <div style={{ color: M.color.faint, marginTop: 6 }}>{store.key === 'amazon' ? 'No bank offer added for this product.' : 'No bank offers shown on the page.'}</div>}
+          {store.key === 'amazon' && <button onClick={() => setAddOffer(true)} style={{ background: 'none', border: 'none', padding: 0, marginTop: 6, color: M.color.brand, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>🏦 Add a bank offer</button>}
+          {addOffer && <AmazonOffers item={{ id: itemId, name: itemName }} onClose={() => setAddOffer(false)} onChanged={() => act('/price-watch/amazon-offers')} />}
         </>
       )}
       {v.kind === 'notListed' && <div style={{ color: M.color.faint }}>Not found on this store.</div>}
