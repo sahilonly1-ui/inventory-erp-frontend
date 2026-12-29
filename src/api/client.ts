@@ -241,7 +241,11 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, wit
     }
     // fetch() rejects with a TypeError when the request could not be sent.
     if (err instanceof TypeError) {
-      throw new NetworkError('No connection — check your network and try again.');
+      // The same error comes from a phone without internet and from a server that is switched off
+      // (Dec 2026: the host stopped the server and this screen blamed the shop's internet).
+      throw new NetworkError(navigator.onLine
+        ? 'The ERP server is not answering. If other websites open on this device, the problem is the server, not your internet.'
+        : 'No internet — check your network and try again.');
     }
     throw err;
   }

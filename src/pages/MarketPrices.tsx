@@ -99,8 +99,17 @@ const btn = (primary = false): React.CSSProperties => ({
 // Last list seen: opening the tab again shows it at once while a fresh copy loads behind it.
 // Kept in memory for this session and on the device (IndexedDB) for the next visit, so the
 // screen paints instantly on the web and in the app instead of waiting for the server.
-let memo: { items: Item[]; status: Status; run: RunStatus | null } | null = null;
+let memo: { items: Item[]; status: Status; run: RunStatus | null; version?: string | null } | null = null;
 const DEVICE_KEY = (uid: string) => `market-prices:${uid}`;
+interface ListAnswer { items?: Item[]; changed?: Item[]; order?: string[]; version?: string | null; status: Status; builtAt?: string }
+/** The list this screen has, with the changed products put in. Null when a product is missing. */
+function merge(have: Item[], d: ListAnswer): Item[] | null {
+  const by = new Map(have.map(i => [i.id, i]));
+  for (const i of d.changed ?? []) by.set(i.id, i);
+  if (!d.order) return have.map(i => by.get(i.id)!);
+  const out = d.order.map(id => by.get(id));
+  return out.every(Boolean) ? out as Item[] : null;
+}
 
 // ── Page ────────────────────────────────────────────────────────────────────
 export default function MarketPrices() {
@@ -145,10 +154,15 @@ export default function MarketPrices() {
     // The scraper's status comes from GitHub: shown when it arrives, never holding up the list.
     api<RunStatus>('/price-watch/run-status').then(r => { setRun(r); if (memo) memo.run = r; }).catch(() => undefined);
     try {
-      const d = await api<{ items: Item[]; status: Status; builtAt?: string }>('/price-watch/items');
-      setItems(d.items); setStatus(d.status); setErr('');
-      memo = { items: d.items, status: d.status, run: memo?.run ?? null };
-      if (uid) cacheSet(DEVICE_KEY(uid), { items: d.items, status: d.status, at: Date.now() });
+      // Says which build of the list it has: the server then sends only the products that changed.
+      const had = memo;
+      let d = await api<ListAnswer>(`/price-watch/items${had?.version ? `?since=${encodeURIComponent(had.version)}` : ''}`);
+      let next = d.items ?? merge(had?.items ?? [], d);
+      if (!next) { d = await api<ListAnswer>('/price-watch/items'); next = d.items ?? []; }   // can't be put together: ask for all
+      if (!d.changed || d.changed.length || d.order) setItems(next);
+      setStatus(d.status); setErr('');
+      memo = { items: next, status: d.status, run: memo?.run ?? null, version: d.version };
+      if (uid && (!d.changed || d.changed.length || d.order)) cacheSet(DEVICE_KEY(uid), { items: next, status: d.status, version: d.version, at: Date.now() });
       // The server answered with an older copy while it makes a new one: ask again shortly.
       const age = d.builtAt ? Date.now() - new Date(d.builtAt).getTime() : 0;
       if (recheck.current) clearTimeout(recheck.current);
@@ -163,10 +177,10 @@ export default function MarketPrices() {
     (async () => {
       // Nothing in memory yet (first open since the app started): paint the device copy at once.
       if (!memo && uid) {
-        const saved = await cacheGet<{ items: Item[]; status: Status }>(DEVICE_KEY(uid));
+        const saved = await cacheGet<{ items: Item[]; status: Status; version?: string | null }>(DEVICE_KEY(uid));
         if (!gone && saved?.items?.length && !memo) {
           setItems(saved.items); setStatus(saved.status); setLoading(false);
-          memo = { items: saved.items, status: saved.status, run: null };
+          memo = { items: saved.items, status: saved.status, run: null, version: saved.version };
         }
       }
       if (!gone) load(!!memo);
@@ -179,8 +193,8 @@ export default function MarketPrices() {
   useEffect(() => {
     if (!isAdmin) return;
     let t: ReturnType<typeof setTimeout>;
-    // Not while the tab is in the background; every 10 s while a check runs, else every minute.
-    const loop = () => { t = setTimeout(async () => { if (!document.hidden) await load(true); loop(); }, busyRef.current ? 10000 : 60000); };
+    // Not while the tab is in the background; every 15 s while a check runs, else every minute.
+    const loop = () => { t = setTimeout(async () => { if (!document.hidden) await load(true); loop(); }, busyRef.current ? 15000 : 60000); };
     loop();
     return () => clearTimeout(t);
   }, [isAdmin, load]);
