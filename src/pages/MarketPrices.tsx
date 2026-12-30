@@ -427,9 +427,9 @@ export default function MarketPrices() {
       )}
 
       <div style={{ fontSize: 11.5, color: M.color.faint, marginTop: 12, lineHeight: 1.6 }}>
-        Prices are read from the live store pages by the price scraper (Amazon: from Amazon’s own API, with offers from the banks’ websites; they can exclude some products and cards), then sanity-checked before they are shown. Green price under each store = best <b>full-swipe bank-card discount</b> (wallet cashback like Amazon Pay ICICI only when no bank discount is shown). <b style={{ color: M.color.good }}>Green</b> = cheapest verified.
+        Prices are read from the live store pages by the price scraper (Amazon: from Amazon’s own API, with its coupons and deals), then sanity-checked before they are shown. Green price under each store = best <b>full-swipe bank-card discount</b> (wallet cashback like Amazon Pay ICICI only when no bank discount is shown). <b style={{ color: M.color.good }}>Green</b> = cheapest verified.
         <span style={{ color: M.color.warn }}> ⚠</span> = check it (possible wrong variant or unusual price). Effective price = price minus the best full-swipe (non-EMI) bank discount/cashback.
-        Offers can depend on card type, EMI tenure and cart value — confirm on the store before quoting a customer.
+        EMI-only offers are left out. Offers can depend on card type and cart value — confirm on the store before quoting a customer.
       </div>
 
       {showAdd && <AddDialog onClose={() => setShowAdd(false)} onAdded={() => { setShowAdd(false); load(true); }} />}
@@ -464,7 +464,7 @@ function PriceCell({ st, cheapest, running, it }: { st: StoreState; cheapest: bo
       {s.stockVia && <div style={{ fontSize: 10.5, color: M.color.muted }}>sold via {STORES.find(x => x.key === s.stockVia)?.label}</div>}
       {s.mrp && s.mrp > (s.price ?? 0) && <div style={{ fontSize: 11, color: M.color.faint, textDecoration: 'line-through' }}>{inr(s.mrp)}</div>}
       {s.effectivePrice != null && (
-        <div title={`Best bank / payment offer: ${s.bestOffer}${/ · EMI$/.test(s.bestOffer ?? '') ? ' (only on EMI — no full-payment offer on this page)' : ''}\nOpen the row for every offer.`}>
+        <div title={`Best bank / payment offer: ${s.bestOffer}\nOpen the row for every offer.`}>
           <div style={{ fontSize: 11.5, color: M.color.good, fontWeight: 700 }}>{inr(s.effectivePrice)} <span style={{ fontWeight: 500, fontSize: 10.5 }}>with offer</span></div>
           <div style={{ fontSize: 10.5, color: M.color.muted, maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{offerLabel(s.bestOffer)}</div>
         </div>
@@ -738,7 +738,7 @@ function StoreDetail({ itemId, itemName, store, st, act }: { itemId: string; ite
                 </div>
               ))}
             </div>
-          ) : <div style={{ color: M.color.faint, marginTop: 6 }}>{store.key === 'amazon' ? 'No bank offer for this product now.' : 'No bank offers shown on the page.'}</div>}
+          ) : <div style={{ color: M.color.faint, marginTop: 6 }}>{store.key === 'amazon' ? 'No coupon or bank offer for this product now.' : 'No full-payment offers shown on the page.'}</div>}
           {store.key === 'amazon' && <button onClick={() => setAddOffer(true)} style={{ background: 'none', border: 'none', padding: 0, marginTop: 6, color: M.color.brand, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>🏦 Add a bank offer</button>}
           {addOffer && <AmazonOffers item={{ id: itemId, name: itemName }} onClose={() => setAddOffer(false)} onChanged={() => act('/price-watch/amazon-offers')} />}
         </>

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { useIsPhone, M, MCard, MPill, MEmpty, mInput } from '../mobile/ui';
 
-/** Bank offers on Amazon, read from the banks' own websites 4 times a day (or added by hand), worked out by the ERP on every Amazon price until their last day. */
+/** Offers on Amazon prices, full payment only. Coupons and deals come with the price from Amazon's API. Bank offers are in no Amazon API:
+ *  the admin can add one, and reading them from the banks' websites is an option that is off by default. */
 interface BankOffer {
   id?: string; bank: string | null; cardType: string | null; offerType: string; mode: string | null; amount: number | null; percent: number | null;
   maxDiscount: number | null; minTxn: number | null; summary: string; itemId: string | null; itemName?: string | null; brands: string[]; categories: string[]; startsOn: string | null; endsOn: string;
@@ -47,10 +48,12 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const [lastRun, setLastRun] = useState<Run | null>(null);
   const [trust, setTrust] = useState(false);
+  const [sites, setSites] = useState(false);
+  const [fromApi, setFromApi] = useState<{ at: string; coupons?: number; deals?: number } | null>(null);
   const [byHand, setByHand] = useState(!!item);
   const [checking, setChecking] = useState(false);
 
-  const load = () => api<{ today: string; offers: BankOffer[]; run: Run | null; trust: boolean }>('/price-watch/amazon-offers').then(d => { setAll(d.offers); setToday(d.today); setLastRun(d.run); setTrust(d.trust); return d; }).catch(e => { setAll(a => a ?? []); setMsg(e?.message || 'Could not load the offers'); return null; });
+  const load = () => api<{ today: string; offers: BankOffer[]; run: Run | null; trust: boolean; sites: boolean; api: { at: string; coupons?: number; deals?: number } | null }>('/price-watch/amazon-offers').then(d => { setAll(d.offers); setToday(d.today); setLastRun(d.run); setTrust(d.trust); setSites(d.sites); setFromApi(d.api); return d; }).catch(e => { setAll(a => a ?? []); setMsg(e?.message || 'Could not load the offers'); return null; });
   // A check started from here takes 2–4 minutes on GitHub: look for its result meanwhile.
   useEffect(() => {
     if (!checking) return;
@@ -70,7 +73,7 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
   const run = async (f: () => Promise<void>) => { setBusy(true); setMsg(''); try { await f(); } catch (e: any) { setMsg(e?.message || 'Failed'); } finally { setBusy(false); } };
   const read = () => run(async () => {
     const got = await api<Partial<BankOffer>[]>('/price-watch/amazon-offers/read', { method: 'POST', body: JSON.stringify({ text }) });
-    if (!got.length) { setMsg('No bank offer found in that text. Copy the lines that name the bank and the discount, or fill it in by hand.'); return; }
+    if (!got.length) { setMsg('No full-payment bank offer found in that text. Copy the lines that name the bank and the discount, or fill it in by hand.'); return; }
     setEditId(null); setDraft(got.map(o => ({ ...blank, ...o })));
   });
   const change = (i: number, p: Partial<BankOffer>) => setDraft(d => d.map((o, k) => (k === i ? { ...o, ...p, summary: '' } : o)));
@@ -86,6 +89,7 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
   });
   const answer = (list: BankOffer[], use: boolean) => run(async () => { for (const o of list) await api(`/price-watch/amazon-offers/${o.id}/answer`, { method: 'POST', body: JSON.stringify({ use }) }); await load(); onChanged(); });
   const setTrusted = (on: boolean) => run(async () => { await api('/price-watch/amazon-offers/trust', { method: 'POST', body: JSON.stringify({ on }) }); await load(); onChanged(); });
+  const switchSites = (on: boolean) => run(async () => { await api('/price-watch/amazon-offers/sites', { method: 'POST', body: JSON.stringify({ on }) }); await load(); onChanged(); });
   const checkBanks = () => run(async () => {
     const d = await api<{ started: boolean }>('/price-watch/amazon-offers/check', { method: 'POST', body: '{}' });
     if (d.started) setChecking(true); else setMsg('Could not start the check now. It runs by itself 4 times a day.');
@@ -108,21 +112,20 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: isPhone ? 8 : 14 }}>
       <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 14, width: 'min(780px, 100%)', maxHeight: isPhone ? '83vh' : '92vh', overflow: 'auto', padding: isPhone ? 14 : 18 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-          <b style={{ fontSize: 17, color: M.color.ink }}>Amazon bank offers</b>
+          <b style={{ fontSize: 17, color: M.color.ink }}>Amazon offers</b>
           <button aria-label="Close" onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: M.color.muted }}>×</button>
         </div>
-        <div style={{ fontSize: 12.5, color: M.color.muted, margin: '2px 0 10px', lineHeight: 1.5 }}>
-          Read from the banks’ own websites 4 times a day. The price after the offer is shown on every matching Amazon price until the offer’s last day.
+        <div style={{ fontSize: 12.5, color: M.color.muted, margin: '2px 0 10px', lineHeight: 1.5 }}>Full-payment offers only. EMI offers are left out on every store.</div>
+        <div style={{ border: `1px solid ${M.color.line}`, borderRadius: 12, padding: 12, marginBottom: 12, background: '#f8fafc' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 13.5, color: M.color.ink }}>
+            <b>From Amazon’s API</b>
+            {fromApi?.coupons !== undefined ? <><MPill tone={fromApi.coupons ? 'good' : 'muted'}>{fromApi.coupons} with a coupon</MPill><MPill tone={fromApi.deals ? 'good' : 'muted'}>{fromApi.deals ?? 0} with a deal</MPill></> : <MPill tone="muted">Not read yet</MPill>}
+          </div>
+          <div style={{ fontSize: 12, color: M.color.muted, marginTop: 4, lineHeight: 1.5 }}>
+            Read with every price, 6 times a day{fromApi ? `, last ${new Date(fromApi.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}. A deal lowers the price itself; a coupon shows as “with offer”. Amazon does not give bank offers in its API.
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
-          <button style={{ ...btn(true), opacity: checking || busy ? 0.6 : 1 }} disabled={checking || busy} onClick={checkBanks}>{checking ? '⟳ Checking banks… (2–4 min)' : '⟳ Check banks now'}</button>
-          {!byHand && <button style={btn()} onClick={() => setByHand(true)}>+ Add by hand</button>}
-          <span style={{ fontSize: 12, color: M.color.muted }}>{lastRun ? <>Last checked <b>{new Date(lastRun.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></> : 'Not checked yet'}</span>
-        </div>
-        {lastRun && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-          {lastRun.sources.map(x => <span key={x.name} title={x.error ?? undefined}><MPill tone={!x.ok ? 'bad' : x.offers ? 'good' : 'muted'}>{x.ok ? (x.offers ? '✓' : '–') : '✕'} {x.name}{x.ok ? ` ${x.offers}` : ' not read'}</MPill></span>)}
-        </div>}
-
+        {!byHand && <button style={{ ...btn(), marginBottom: 14 }} onClick={() => setByHand(true)}>+ Add a bank offer by hand</button>}
         {!!wait.length && !draft.length && (
           <div style={{ border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 12, padding: isPhone ? 10 : 12, marginBottom: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
@@ -146,9 +149,6 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
                 </div>))}
             </div>
           </div>)}
-        <Tick on={trust} disabled={busy} onClick={() => setTrusted(!trust)}>
-          Use offers from SaveMoneyIndia without asking me <span style={{ color: M.color.muted, fontWeight: 400 }}>(a deals website; it covers HDFC and other banks whose own sites cannot be read)</span>
-        </Tick>
 
         {byHand && !draft.length && <>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={4} placeholder={'Paste the offer text from Amazon, for example:\n10% instant discount up to ₹1,250 on SBI Credit Card. Minimum purchase value ₹5,000'}
@@ -169,9 +169,9 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
                   <F label="Card"><select style={field} value={o.cardType ?? ''} onChange={e => change(i, { cardType: e.target.value || null })}>
                     {['', 'Credit Card', 'Debit Card', 'Credit & Debit', 'UPI'].map(v => <option key={v} value={v}>{v || 'Any'}</option>)}</select></F>
                   <F label="Type"><select style={field} value={o.offerType} onChange={e => change(i, { offerType: e.target.value })}>
-                    <option value="instant_discount">Instant discount</option><option value="cashback">Cashback</option><option value="no_cost_emi">No Cost EMI</option></select></F>
+                    <option value="instant_discount">Instant discount</option><option value="cashback">Cashback</option></select></F>
                   <F label="Payment"><select style={field} value={o.mode ?? ''} onChange={e => change(i, { mode: e.target.value || null })}>
-                    {['', 'Full swipe', 'EMI', 'EMI & Full swipe'].map(v => <option key={v} value={v}>{v || 'Any'}</option>)}</select></F>
+                    {['', 'Full swipe', 'EMI & Full swipe'].map(v => <option key={v} value={v}>{v || 'Any'}</option>)}</select></F>
                   {([['percent', 'Discount %'], ['amount', 'or flat ₹'], ['maxDiscount', 'Up to ₹'], ['minTxn', 'Minimum order ₹']] as const).map(([k, l]) => (
                     <F key={k} label={l}><input style={field} type="number" inputMode="decimal" min={0} value={o[k] ?? ''} onChange={e => change(i, { [k]: e.target.value ? Number(e.target.value) : null })} /></F>))}
                 </div>
@@ -198,8 +198,8 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
         )}
         {msg && <div role="alert" style={{ marginTop: 10, padding: '8px 12px', borderRadius: 9, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 12.5 }}>{msg}</div>}
 
-        <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink, margin: '18px 0 8px' }}>In use ({used.filter(o => o.endsOn >= today).length})</div>
-        {!all ? <MEmpty icon="⏳" title="Loading…" /> : !used.length ? <div style={{ fontSize: 13, color: M.color.muted }}>None now. Amazon prices show without a bank offer.</div> : (
+        <div style={{ fontWeight: 700, fontSize: 13.5, color: M.color.ink, margin: '18px 0 8px' }}>Bank offers in use ({used.filter(o => o.endsOn >= today).length})</div>
+        {!all ? <MEmpty icon="⏳" title="Loading…" /> : !used.length ? <div style={{ fontSize: 13, color: M.color.muted }}>None now.</div> : (
           <div style={{ display: 'grid', gap: 8 }}>
             {used.map(o => (
               <MCard key={o.id} style={{ padding: 11, opacity: o.endsOn < today ? 0.7 : 1 }}>
@@ -218,6 +218,24 @@ export default function AmazonOffers({ item, onClose, onChanged }: { item?: { id
               </MCard>
             ))}
           </div>)}
+
+        <div style={{ borderTop: `1px solid ${M.color.line}`, marginTop: 18, paddingTop: 14, display: 'grid', gap: 12 }}>
+          <Tick on={sites} disabled={busy} onClick={() => switchSites(!sites)}>
+            Also read bank offers from bank websites <span style={{ color: M.color.muted, fontWeight: 400 }}>{sites ? '(on)' : '(off: only Amazon’s API and your own entries are used)'}</span>
+          </Tick>
+          {sites && <>
+        <Tick on={trust} disabled={busy} onClick={() => setTrusted(!trust)}>
+          Use offers from SaveMoneyIndia without asking me <span style={{ color: M.color.muted, fontWeight: 400 }}>(a deals website; it covers HDFC and other banks whose own sites cannot be read)</span>
+        </Tick>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+              <button style={{ ...btn(true), opacity: checking || busy ? 0.6 : 1 }} disabled={checking || busy} onClick={checkBanks}>{checking ? '⟳ Checking banks… (about 5 min)' : '⟳ Check banks now'}</button>
+              <span style={{ fontSize: 12, color: M.color.muted }}>{lastRun ? <>Last checked <b>{new Date(lastRun.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></> : 'Not checked yet'}</span>
+            </div>
+            {lastRun && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {lastRun.sources.map(x => <span key={x.name} title={x.error ?? undefined}><MPill tone={!x.ok ? 'bad' : x.offers ? 'good' : 'muted'}>{x.ok ? (x.offers ? '✓' : '–') : '✕'} {x.name}{x.ok ? ` ${x.offers}` : ' not read'}</MPill></span>)}
+            </div>}
+          </>}
+        </div>
       </div>
     </div>
   );
