@@ -406,7 +406,7 @@ export function OpeningStock() {
   const CI  = (ex: React.CSSProperties = {}): React.CSSProperties => ({ width: '100%', height: '100%', border: 'none', borderRadius: 0, padding: '0 10px', background: 'transparent', fontSize: 13, color: '#101828', outline: 'none', boxShadow: 'none', fontFamily: 'inherit', boxSizing: 'border-box', ...ex });
 
   const filteredHistory = hFilter
-    ? history.filter(h => h.model.toLowerCase().includes(hFilter.toLowerCase()) || h.ean.includes(hFilter) || h.imeis.some(im => im.includes(hFilter)))
+    ? history.filter(h => h.model.toLowerCase().includes(hFilter.toLowerCase()) || h.ean.includes(hFilter) || h.imeis.some(im => im.toLowerCase().includes(hFilter.trim().toLowerCase())))
     : history;
 
   return (

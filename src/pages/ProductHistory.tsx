@@ -23,6 +23,8 @@ interface Movement {
 
 interface History {
   product: { id: string; ean: string; model: string; brand: string };
+  /** Set when the search was the IMEI / serial of one unit: where that unit is now. */
+  unit?: { code: string; status: string; imeiType: string; since: string } | null;
   duplicateProducts: { id: string; model: string }[] | null;
   currentStock: number;
   byWarehouse: { warehouse: string; quantity: number }[];
@@ -36,6 +38,15 @@ const fmtDate = (s: string) =>
   new Date(s).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const fmtTime = (s: string) =>
   new Date(s).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+/** Where one unit is now, in words. */
+function unitText(u: { status: string; imeiType: string }): string {
+  if (u.status === 'DEMO') return 'marked Demo, not counted in stock';
+  if (u.status === 'OPEN_BOX') return 'marked Open Box, not counted in stock';
+  if (u.status === 'IN_STOCK') return u.imeiType === 'DEMO' ? 'in stock as a demo unit' : u.imeiType === 'OPEN_BOX' ? 'in stock as an open-box unit' : 'in stock';
+  if (u.status === 'SOLD') return 'sold';
+  return `${u.status.replace(/_/g, ' ').toLowerCase()}, not counted in stock`;
+}
 
 export default function ProductHistory() {
   const isPhone = useIsPhone();
@@ -78,7 +89,7 @@ export default function ProductHistory() {
           value={q}
           onChange={e => setQ(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') search(q); }}
-          placeholder="Scan or type an EAN, or search by model name"
+          placeholder="Scan or type an EAN, IMEI or serial number, or search by model name"
           style={{ ...mInput, flex: '1 1 260px', fontFamily: 'monospace' }}
           autoFocus
         />
@@ -123,6 +134,12 @@ export default function ProductHistory() {
               <Stat label="Total received" value={data.totalIn} tone="#16a34a" />
               <Stat label="Total dispatched" value={data.totalOut} tone="#dc2626" />
             </div>
+            {data.unit && (
+              <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe', fontSize: 12.5, color: '#1e40af', lineHeight: 1.55 }}>
+                <b style={{ fontFamily: 'monospace' }}>{data.unit.code}</b> — {unitText(data.unit)}
+                <span style={{ color: '#64748b' }}> · last changed {fmtDate(data.unit.since)}</span>
+              </div>
+            )}
             {data.duplicateProducts && (
               <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', fontSize: 12, color: '#b91c1c', lineHeight: 1.55 }}>
                 <b>This barcode exists on {data.duplicateProducts.length} separate products.</b> Stock and history are
